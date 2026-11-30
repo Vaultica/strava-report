@@ -43,7 +43,7 @@ def get_valid_token():
         client_secret=creds['client_secret'],
         refresh_token=token_data['refresh_token'],
     )
-    # save_secret_version('strava_token_data', refresh_response)
+    save_secret_version('strava_token_data', refresh_response)
     return refresh_response['access_token']
 
   print(

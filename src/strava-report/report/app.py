@@ -193,11 +193,11 @@ HTML_TEMPLATE = """
                 <span>Showing page {{ page }} of {{ total_pages }} ({{ total_activities }} total activities)</span>
                 <div class="flex gap-2">
                     {% if page > 1 %}
-                    <a href="?bike={{ selected_bike }}&type={{ selected_type }}&date_range={{ selected_date_range }}&min_dist={{ selected_min_dist }}&page={{ page - 1 }}"
+                    <a href="?bike={{ selected_bike }}&type={{ selected_type }}&date_range={{ selected_date_range }}&min_dist={{ selected_min_dist }}{% if exclude_commutes %}&exclude_commutes=on{% endif %}&page={{ page - 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Previous</a>
                     {% endif %}
                     {% if page < total_pages %}
-                    <a href="?bike={{ selected_bike }}&type={{ selected_type }}&date_range={{ selected_date_range }}&min_dist={{ selected_min_dist }}&page={{ page + 1 }}"
+                    <a href="?bike={{ selected_bike }}&type={{ selected_type }}&date_range={{ selected_date_range }}&min_dist={{ selected_min_dist }}{% if exclude_commutes %}&exclude_commutes=on{% endif %}&page={{ page + 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Next</a>
                     {% endif %}
                 </div>
