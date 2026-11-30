@@ -93,7 +93,12 @@ HTML_TEMPLATE = """
                        oninput="document.getElementById('distVal').innerText=this.value"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
-            <div class="flex gap-2">
+            <div class="flex items-center gap-2 pb-1">
+                <input type="checkbox" name="exclude_commutes" id="exclude_commutes" {% if exclude_commutes %}checked{% endif %}
+                       class="w-4 h-4 accent-orange-500 bg-gray-900 border-gray-700 rounded cursor-pointer">
+                <label for="exclude_commutes" class="text-xs font-medium text-gray-300 cursor-pointer">Exclude Commutes</label>
+            </div>
+            <div class="sm:col-span-2 lg:col-span-5 flex gap-2">
                 <button type="submit" class="w-full bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">Apply Filter</button>
             </div>
         </form>
@@ -254,7 +259,7 @@ HTML_TEMPLATE = """
                 const points = decodePolyline(el.dataset.polyline);
                 if (!points.length) return;
                 const map = L.map(el, { scrollWheelZoom: false, attributionControl: false });
-                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19 }).addTo(map);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
                 L.polyline(points, { color: '#fc4c02', weight: 3, opacity: 0.9 }).addTo(map);
                 map.fitBounds(L.latLngBounds(points), { padding: [8, 8] });
             });
@@ -274,6 +279,8 @@ ROUTES_TEMPLATE = """
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Strava Routes</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body class="bg-gray-900 text-gray-100 font-sans p-6">
     <div class="max-w-7xl mx-auto">
@@ -324,7 +331,13 @@ ROUTES_TEMPLATE = """
                        oninput="document.getElementById('distVal').innerText=this.value"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
-            <button type="submit" class="bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">Search Routes</button>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Min Elevation (m): <span id="elevVal">{{ selected_min_elevation }}</span></label>
+                <input type="range" name="min_elevation" min="0" max="3000" step="100" value="{{ selected_min_elevation }}"
+                       oninput="document.getElementById('elevVal').innerText=this.value"
+                       class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
+            </div>
+            <button type="submit" class="bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition sm:col-span-2 lg:col-span-1">Search Routes</button>
         </form>
 
         <!-- Route List Container -->
@@ -337,14 +350,10 @@ ROUTES_TEMPLATE = """
             <div id="routeList" class="divide-y divide-gray-700/50">
                 {% for row in rows %}
                 <div class="route-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
-                    <div class="shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 flex items-center justify-center">
-                        {% if row.svg_points %}
-                        <svg viewBox="0 0 200 140" class="w-full h-full">
-                            <polyline points="{{ row.svg_points }}" fill="none" stroke="#fc4c02" stroke-width="2.5"
-                                      stroke-linecap="round" stroke-linejoin="round"/>
-                        </svg>
-                        {% else %}
-                        <div class="text-xs text-gray-500">No GPS data</div>
+                    <div class="route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700"
+                         {% if row.polyline %}data-polyline="{{ row.polyline }}"{% endif %}>
+                        {% if not row.polyline %}
+                        <div class="w-full h-full flex items-center justify-center text-xs text-gray-500">No GPS data</div>
                         {% endif %}
                     </div>
                     <div class="flex-1 min-w-0">
@@ -393,17 +402,49 @@ ROUTES_TEMPLATE = """
                 <span>Showing page {{ page }} of {{ total_pages }} ({{ total_routes }} routes)</span>
                 <div class="flex gap-2">
                     {% if page > 1 %}
-                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&page={{ page - 1 }}"
+                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page - 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Previous</a>
                     {% endif %}
                     {% if page < total_pages %}
-                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&page={{ page + 1 }}"
+                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page + 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Next</a>
                     {% endif %}
                 </div>
             </div>
         </div>
     </div>
+    <script>
+        function decodePolyline(str, precision = 5) {
+            let index = 0, lat = 0, lng = 0;
+            const coordinates = [], factor = Math.pow(10, precision);
+            while (index < str.length) {
+                let byte = 0, shift = 0, result = 0;
+                do { byte = str.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+                lat += ((result & 1) ? ~(result >> 1) : (result >> 1));
+                shift = 0; result = 0;
+                do { byte = str.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+                lng += ((result & 1) ? ~(result >> 1) : (result >> 1));
+                coordinates.push([lat / factor, lng / factor]);
+            }
+            return coordinates;
+        }
+
+        const mapObserver = new IntersectionObserver((entries, observer) => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                observer.unobserve(entry.target);
+                const el = entry.target;
+                const points = decodePolyline(el.dataset.polyline);
+                if (!points.length) return;
+                const map = L.map(el, { scrollWheelZoom: false, attributionControl: false });
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+                L.polyline(points, { color: '#fc4c02', weight: 3, opacity: 0.9 }).addTo(map);
+                map.fitBounds(L.latLngBounds(points), { padding: [8, 8] });
+            });
+        }, { rootMargin: '150px' });
+
+        document.querySelectorAll('.route-map[data-polyline]').forEach(el => mapObserver.observe(el));
+    </script>
 </body>
 </html>
 """
@@ -495,6 +536,7 @@ def index():
     selected_type = request.args.get("type", "")
     selected_date_range = request.args.get("date_range", "this_month")
     selected_min_dist = request.args.get("min_dist", "0")
+    exclude_commutes = request.args.get("exclude_commutes") == "on"
     page = int(request.args.get("page", 1))
     page_size = 20
     offset = (page - 1) * page_size
@@ -524,6 +566,8 @@ def index():
     if selected_min_dist and float(selected_min_dist) > 0:
         where_clauses.append("distance_km >= @min_dist")
         query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
+    if exclude_commutes:
+        where_clauses.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
 
     now = datetime.utcnow()
     if selected_date_range == "this_month":
@@ -584,6 +628,8 @@ def index():
     if selected_date_range in ["this_month", "last_30", "this_year"]:
         chart_where.append("start_date >= @chart_start_date")
         chart_params.append(bigquery.ScalarQueryParameter("chart_start_date", "STRING", start_date_val))
+    if exclude_commutes:
+        chart_where.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
 
     chart_where_sql = " AND ".join(chart_where)
     chart_query = f"""
@@ -630,6 +676,7 @@ def index():
         selected_type=selected_type,
         selected_date_range=selected_date_range,
         selected_min_dist=selected_min_dist,
+        exclude_commutes=exclude_commutes,
         page=page,
         total_pages=total_pages,
         chart_mode=chart_mode,
@@ -641,6 +688,7 @@ def routes():
     selected_q = request.args.get("q", "").strip()
     radius_km = int(request.args.get("radius_km", "25"))
     selected_min_dist = request.args.get("min_dist", "0")
+    selected_min_elevation = request.args.get("min_elevation", "0")
     page = int(request.args.get("page", 1))
     page_size = 20
     offset = (page - 1) * page_size
@@ -652,6 +700,10 @@ def routes():
         where_clauses.append("distance_km >= @min_dist")
         query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
 
+    if selected_min_elevation and float(selected_min_elevation) > 0:
+        where_clauses.append("elevation_gain >= @min_elevation")
+        query_params.append(bigquery.ScalarQueryParameter("min_elevation", "FLOAT", float(selected_min_elevation)))
+
     geo = geocode_place(selected_q) if selected_q else None
     if selected_q:
         text_clause = (
@@ -661,7 +713,7 @@ def routes():
         )
         if geo:
             where_clauses.append(
-                f"({text_clause} OR ST_DWITHIN(route_geog, ST_GEOGPOINT(@geo_lat, @geo_lng), @radius_m))"
+                f"({text_clause} OR ST_DWITHIN(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat), @radius_m))"
             )
             query_params.extend([
                 bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
@@ -678,7 +730,7 @@ def routes():
             ])
 
     where_sql = " AND ".join(where_clauses)
-    distance_select = ", ST_DISTANCE(route_geog, ST_GEOGPOINT(@geo_lat, @geo_lng)) AS distance_m" if geo else ""
+    distance_select = ", ST_DISTANCE(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat)) AS distance_m" if geo else ""
     order_sql = "distance_m ASC, updated_at DESC" if geo else "updated_at DESC"
 
     count_query = f"""
@@ -722,6 +774,7 @@ def routes():
         selected_q=selected_q,
         radius_km=radius_km,
         selected_min_dist=selected_min_dist,
+        selected_min_elevation=selected_min_elevation,
         geo_name=geo[2] if geo else None,
         page=page,
         total_pages=total_pages,
