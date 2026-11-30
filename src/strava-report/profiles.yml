@@ -9,3 +9,11 @@ strava:
       threads: 4
       timeout_seconds: 300
       location: europe-west2 # or US, depending on your dataset location
+    qa:
+      type: bigquery
+      method: oauth
+      project: secret-compass-181513
+      dataset: strava_qa
+      threads: 4
+      timeout_seconds: 300
+      location: europe-west2 # must match the prod dataset location

@@ -196,9 +196,9 @@ ORDER BY distance_m NULLS LAST
 
 | Phase | Work | Dependency |
 |-------|------|------------|
-| 1 | Pipeline: add `map_polyline` to activity load; dbt passthrough; Flask activity cards (map left, data right) + Leaflet | None |
+| 1 | Pipeline: add `map_polyline` to activity load; dbt passthrough; Flask activity cards (map left, data right) + Leaflet. **DB migration:** `migrations/001_phase1_map_polyline.sql` (QA copy + ALTER TABLE steps, see `migrations/README.md`) | None |
 | 2 | Backfill historical activity polylines (rate-limit-bound, optional/parallel) | Phase 1 |
-| 3 | Routes pipeline (`get_strava_routes.py`), BigQuery table, dbt `routes_features` | Shared auth module refactor |
+| 3 | Routes pipeline (`get_strava_routes.py`), BigQuery table, dbt `routes_features`. No DB migration: tables are created on first run/load | Shared auth module refactor |
 | 4 | Routes tab UI + smart location search | Phase 3 |
 | 5 | Routes backfill (one-time, Nominatim at 1 req/s) | Phase 3 |
 

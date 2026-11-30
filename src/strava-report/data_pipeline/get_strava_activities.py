@@ -2,6 +2,7 @@
 
 import argparse
 import math
+import os
 
 import pandas as pd
 import pandas_gbq as gbq
@@ -10,7 +11,7 @@ import requests
 from strava_auth import PROJECT_ID, get_secret, get_valid_token, save_secret_version
 
 # --- CONFIGURATION & CONSTANTS ---
-DESTINATION_TABLE = 'strava.new_activities'
+DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.new_activities')
 
 MY_COLS = [
     'id',

@@ -10,6 +10,13 @@ from google.cloud import bigquery
 app = Flask(__name__)
 client = bigquery.Client(project="secret-compass-181513")
 
+ACTIVITIES_TABLE = os.environ.get(
+    "ACTIVITIES_TABLE", "secret-compass-181513.strava.activities_features"
+)
+ROUTES_TABLE = os.environ.get(
+    "ROUTES_TABLE", "secret-compass-181513.strava.routes_features"
+)
+
 NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 NOMINATIM_HEADERS = {"User-Agent": "strava-report/1.0"}
 
@@ -492,8 +499,8 @@ def index():
     page_size = 20
     offset = (page - 1) * page_size
 
-    bikes_query = "SELECT DISTINCT bike FROM `secret-compass-181513.strava.activities_features` WHERE bike IS NOT NULL ORDER BY bike"
-    types_query = "SELECT DISTINCT type FROM `secret-compass-181513.strava.activities_features` WHERE type IS NOT NULL ORDER BY type"
+    bikes_query = f"SELECT DISTINCT bike FROM `{ACTIVITIES_TABLE}` WHERE bike IS NOT NULL ORDER BY bike"
+    types_query = f"SELECT DISTINCT type FROM `{ACTIVITIES_TABLE}` WHERE type IS NOT NULL ORDER BY type"
 
     bikes = [r.bike for r in client.query(bikes_query)]
     types = [r.type for r in client.query(types_query)]
@@ -536,7 +543,7 @@ def index():
 
     metrics_query = f"""
         SELECT COUNT(*) AS total_count, SUM(distance_km) AS total_dist
-        FROM `secret-compass-181513.strava.activities_features`
+        FROM `{ACTIVITIES_TABLE}`
         WHERE {where_sql}
     """
     metrics_job = client.query(metrics_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params))
@@ -551,7 +558,7 @@ def index():
             id, start_date, name, moving_time, elapsed_time, total_elevation_gain, bike, distance_km,
             map_polyline, average_heartrate, average_watts, kudos_count, athlete_count, description,
             (average_speed * 3.6) AS average_speed_kmh
-        FROM `secret-compass-181513.strava.activities_features`
+        FROM `{ACTIVITIES_TABLE}`
         WHERE {where_sql}
         ORDER BY start_date DESC
         LIMIT {page_size} OFFSET {offset}
@@ -584,7 +591,7 @@ def index():
             FORMAT_DATE('%Y-%m-%d', DATE(TIMESTAMP_TRUNC(CAST(start_date AS TIMESTAMP), {date_trunc_unit}))) AS period,
             COALESCE(type, 'Unknown') AS activity_type,
             SUM(distance_km) AS total_dist
-        FROM `secret-compass-181513.strava.activities_features`
+        FROM `{ACTIVITIES_TABLE}`
         WHERE {chart_where_sql}
         GROUP BY period, activity_type
         ORDER BY period ASC
@@ -676,7 +683,7 @@ def routes():
 
     count_query = f"""
         SELECT COUNT(*) AS total_count
-        FROM `secret-compass-181513.strava.routes_features`
+        FROM `{ROUTES_TABLE}`
         WHERE {where_sql}
     """
     total_routes = list(client.query(count_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params)))[0].total_count or 0
@@ -686,7 +693,7 @@ def routes():
         SELECT
             id, name, description, type, distance_km, elevation_gain,
             polyline, city, state, country, private, created_at{distance_select}
-        FROM `secret-compass-181513.strava.routes_features`
+        FROM `{ROUTES_TABLE}`
         WHERE {where_sql}
         ORDER BY {order_sql}
         LIMIT {page_size} OFFSET {offset}

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import time
 
 import pandas as pd
@@ -12,7 +13,7 @@ import requests
 from strava_auth import PROJECT_ID, get_valid_token
 
 # --- CONFIGURATION & CONSTANTS ---
-DESTINATION_TABLE = 'strava.new_routes'
+DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.new_routes')
 
 STRAVA_API_BASE = 'https://www.strava.com/api/v3'
 ROUTES_PER_PAGE = 30
