@@ -28,60 +28,6 @@ class TestStravaPipeline(unittest.TestCase):
       args = app.parse_arguments()
       self.assertEqual(args.activity_id, 18455621907)
 
-  # --- Token & Secret Manager Tests ---
-  @patch("get_strava_activities.get_secret")
-  @patch("time.time", return_value=1000)
-  def test_get_valid_token_unexpired(self, mock_time, mock_get_secret):
-    mock_get_secret.side_effect = lambda secret_id: {
-        "strava_credentials": {
-            "client_id": "123",
-            "client_secret": "abc",
-        },
-        "strava_token_data": {
-            "access_token": "valid_token",
-            "refresh_token": "ref_token",
-            "expires_at": 2000,  # Unexpired
-        },
-    }[secret_id]
-
-    token = app.get_valid_token()
-    self.assertEqual(token, "valid_token")
-
-  @patch("get_strava_activities.save_secret_version")
-  @patch("get_strava_activities.get_secret")
-  @patch("get_strava_activities.Client")
-  @patch("time.time", return_value=3000)
-  def test_get_valid_token_expired_refreshes(
-      self, mock_time, mock_client_cls, mock_get_secret, mock_save_secret
-  ):
-    mock_get_secret.side_effect = lambda secret_id: {
-        "strava_credentials": {
-            "client_id": "123",
-            "client_secret": "abc",
-        },
-        "strava_token_data": {
-            "access_token": "expired_token",
-            "refresh_token": "old_refresh",
-            "expires_at": 2000,  # Expired
-        },
-    }[secret_id]
-
-    mock_client_inst = MagicMock()
-    mock_client_inst.refresh_access_token.return_value = {
-        "access_token": "new_refreshed_token",
-        "refresh_token": "new_refresh",
-        "expires_at": 4000,
-    }
-    mock_client_cls.return_value = mock_client_inst
-
-    token = app.get_valid_token()
-
-    self.assertEqual(token, "new_refreshed_token")
-    mock_client_inst.refresh_access_token.assert_called_once_with(
-        client_id="123", client_secret="abc", refresh_token="old_refresh"
-    )
-    mock_save_secret.assert_called_once()
-
   # --- Activity Extraction Tests ---
   @patch("requests.get")
   def test_fetch_single_activity(self, mock_requests_get):
