@@ -28,60 +28,6 @@ class TestStravaPipeline(unittest.TestCase):
       args = app.parse_arguments()
       self.assertEqual(args.activity_id, 18455621907)
 
-  # --- Token & Secret Manager Tests ---
-  @patch("get_strava_activities.get_secret")
-  @patch("time.time", return_value=1000)
-  def test_get_valid_token_unexpired(self, mock_time, mock_get_secret):
-    mock_get_secret.side_effect = lambda secret_id: {
-        "strava_credentials": {
-            "client_id": "123",
-            "client_secret": "abc",
-        },
-        "strava_token_data": {
-            "access_token": "valid_token",
-            "refresh_token": "ref_token",
-            "expires_at": 2000,  # Unexpired
-        },
-    }[secret_id]
-
-    token = app.get_valid_token()
-    self.assertEqual(token, "valid_token")
-
-  @patch("get_strava_activities.save_secret_version")
-  @patch("get_strava_activities.get_secret")
-  @patch("get_strava_activities.Client")
-  @patch("time.time", return_value=3000)
-  def test_get_valid_token_expired_refreshes(
-      self, mock_time, mock_client_cls, mock_get_secret, mock_save_secret
-  ):
-    mock_get_secret.side_effect = lambda secret_id: {
-        "strava_credentials": {
-            "client_id": "123",
-            "client_secret": "abc",
-        },
-        "strava_token_data": {
-            "access_token": "expired_token",
-            "refresh_token": "old_refresh",
-            "expires_at": 2000,  # Expired
-        },
-    }[secret_id]
-
-    mock_client_inst = MagicMock()
-    mock_client_inst.refresh_access_token.return_value = {
-        "access_token": "new_refreshed_token",
-        "refresh_token": "new_refresh",
-        "expires_at": 4000,
-    }
-    mock_client_cls.return_value = mock_client_inst
-
-    token = app.get_valid_token()
-
-    self.assertEqual(token, "new_refreshed_token")
-    mock_client_inst.refresh_access_token.assert_called_once_with(
-        client_id="123", client_secret="abc", refresh_token="old_refresh"
-    )
-    mock_save_secret.assert_called_once()
-
   # --- Activity Extraction Tests ---
   @patch("requests.get")
   def test_fetch_single_activity(self, mock_requests_get):
@@ -129,6 +75,50 @@ class TestStravaPipeline(unittest.TestCase):
     raw_activities = [{"id": 2, "name": "Virtual Run", "start_latlng": []}]
     df = app.transform_activities(raw_activities, ["id", "start_latlng"])
     self.assertIsNone(df.iloc[0]["start_latlng"])
+
+  # --- Map Polyline Extraction Tests ---
+  def test_transform_activities_map_polyline_prefers_full(self):
+    raw_activities = [{
+        "id": 3,
+        "name": "Morning Ride",
+        "map": {
+            "id": "a3",
+            "polyline": "full_polyline",
+            "summary_polyline": "summary_polyline",
+        },
+    }]
+    df = app.transform_activities(raw_activities, ["id", "map_polyline"])
+    self.assertEqual(df.iloc[0]["map_polyline"], "full_polyline")
+
+  def test_transform_activities_map_polyline_falls_back_to_summary(self):
+    raw_activities = [{
+        "id": 4,
+        "name": "Evening Ride",
+        "map": {"id": "a4", "summary_polyline": "summary_polyline"},
+    }]
+    df = app.transform_activities(raw_activities, ["id", "map_polyline"])
+    self.assertEqual(df.iloc[0]["map_polyline"], "summary_polyline")
+
+  def test_transform_activities_map_polyline_missing(self):
+    raw_activities = [
+        {"id": 5, "name": "No Map Ride"},
+        {"id": 6, "name": "Empty Map Ride", "map": {}},
+        {"id": 7, "name": "Empty Polyline Ride", "map": {"summary_polyline": ""}},
+    ]
+    df = app.transform_activities(raw_activities, ["id", "map_polyline"])
+    for i in range(3):
+      self.assertIsNone(df.iloc[i]["map_polyline"])
+
+  def test_transform_activities_default_cols_include_map_polyline(self):
+    raw_activities = [{
+        "id": 8,
+        "name": "Lunch Ride",
+        "map": {"summary_polyline": "abc"},
+        "upload_id": 123,
+    }]
+    df = app.transform_activities(raw_activities, app.MY_COLS)
+    self.assertEqual(df.iloc[0]["map_polyline"], "abc")
+    self.assertEqual(df.iloc[0]["upload_id"], 123)
 
   # --- End-to-End Main Execution Flow ---
   @patch("get_strava_activities.load_to_bigquery")

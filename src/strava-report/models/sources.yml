@@ -2,6 +2,8 @@ version: 2
 
 sources:
   - name: strava
+    schema: "{{ target.dataset }}"
     tables:
       - name: all_activities
       - name: new_activities
+      - name: new_routes

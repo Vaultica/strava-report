@@ -1,10 +1,24 @@
 import os
+import re
 from datetime import datetime, timedelta
+from functools import lru_cache
+
+import requests
 from flask import Flask, render_template_string, request
 from google.cloud import bigquery
 
 app = Flask(__name__)
 client = bigquery.Client(project="secret-compass-181513")
+
+ACTIVITIES_TABLE = os.environ.get(
+    "ACTIVITIES_TABLE", "secret-compass-181513.strava.activities_features"
+)
+ROUTES_TABLE = os.environ.get(
+    "ROUTES_TABLE", "secret-compass-181513.strava.routes_features"
+)
+
+NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_HEADERS = {"User-Agent": "strava-report/1.0"}
 
 HTML_TEMPLATE = """
 <!DOCTYPE html>
@@ -15,12 +29,20 @@ HTML_TEMPLATE = """
     <title>Strava Performance Dashboard</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body class="bg-gray-900 text-gray-100 font-sans p-6">
     <div class="max-w-7xl mx-auto">
         <!-- Header -->
         <header class="mb-6 flex justify-between items-center border-b border-gray-800 pb-4">
-            <h1 class="text-2xl font-bold tracking-tight text-orange-500">Strava Report Dashboard</h1>
+            <div class="flex items-center gap-6">
+                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Strava Report Dashboard</h1>
+                <nav class="flex gap-2">
+                    <a href="/" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Dashboard</a>
+                    <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Routes</a>
+                </nav>
+            </div>
             <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2 rounded-lg border border-gray-700 transition">Reset Filters</a>
         </header>
 
@@ -71,7 +93,12 @@ HTML_TEMPLATE = """
                        oninput="document.getElementById('distVal').innerText=this.value"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
-            <div class="flex gap-2">
+            <div class="flex items-center gap-2 pb-1">
+                <input type="checkbox" name="exclude_commutes" id="exclude_commutes" {% if exclude_commutes %}checked{% endif %}
+                       class="w-4 h-4 accent-orange-500 bg-gray-900 border-gray-700 rounded cursor-pointer">
+                <label for="exclude_commutes" class="text-xs font-medium text-gray-300 cursor-pointer">Exclude Commutes</label>
+            </div>
+            <div class="sm:col-span-2 lg:col-span-5 flex gap-2">
                 <button type="submit" class="w-full bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">Apply Filter</button>
             </div>
         </form>
@@ -84,9 +111,9 @@ HTML_TEMPLATE = """
             </div>
         </div>
 
-        <!-- Data Table Container -->
+        <!-- Activity List Container -->
         <div class="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden shadow mb-6">
-            <!-- Table Header Toolbar (Search Box) -->
+            <!-- Header Toolbar (Search Box) -->
             <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-900/40">
                 <h3 class="font-semibold text-gray-200">Activities</h3>
                 <div class="w-72">
@@ -96,47 +123,69 @@ HTML_TEMPLATE = """
                 </div>
             </div>
 
-            <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse text-sm" id="activitiesTable">
-                    <thead>
-                        <tr class="bg-gray-900/60 text-gray-400 border-b border-gray-700 text-xs uppercase tracking-wider">
-                            <th class="p-3">Started At</th>
-                            <th class="p-3">Ride Name</th>
-                            <th class="p-3">Moving Time</th>
-                            <th class="p-3">Elapsed Time</th>
-                            <th class="p-3">Elevation (m)</th>
-                            <th class="p-3">Bike</th>
-                            <th class="p-3">Distance (km)</th>
-                            <th class="p-3">Avg Speed (km/h)</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-700/50">
-                        {% for row in rows %}
-                        <tr class="hover:bg-gray-700/30 transition">
-                            <td class="p-3 text-gray-300">{{ row.start_date }}</td>
-                            <td class="p-3 font-medium ride-name">
-                                <a href="https://www.strava.com/activities/{{ row.id }}" target="_blank" class="text-orange-400 hover:text-orange-300 hover:underline flex items-center gap-1">
-                                    {{ row.name }}
-                                    <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
-                                </a>
-                            </td>
-                            <td class="p-3 text-gray-300">{{ row.moving_time_formatted }}</td>
-                            <td class="p-3 text-gray-300">{{ row.elapsed_time_formatted }}</td>
-                            <td class="p-3 text-gray-300">{{ row.total_elevation_gain | int }}</td>
-                            <td class="p-3 text-gray-300">{{ row.bike or 'N/A' }}</td>
-                            <td class="p-3 text-gray-200">
-                                <div class="flex items-center gap-2">
-                                    <span class="w-12 text-right font-mono">{{ "%.1f"|format(row.distance_km) }}</span>
-                                    <div class="w-24 bg-gray-700 rounded-full h-2 overflow-hidden">
-                                        <div class="bg-orange-500 h-2 rounded-full" style="width: {{ [row.distance_km * 2, 100]|min }}%"></div>
+            <div id="activityList" class="divide-y divide-gray-700/50">
+                {% for row in rows %}
+                <div class="activity-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
+                    <div class="activity-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700"
+                         {% if row.map_polyline %}data-polyline="{{ row.map_polyline }}"{% endif %}>
+                        {% if not row.map_polyline %}
+                        <div class="w-full h-full flex items-center justify-center text-xs text-gray-500">No GPS data</div>
+                        {% endif %}
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex justify-between items-start gap-2 mb-2">
+                            <a href="https://www.strava.com/activities/{{ row.id }}" target="_blank" class="ride-name text-orange-400 hover:text-orange-300 hover:underline font-medium text-base flex items-center gap-1">
+                                {{ row.name }}
+                                <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                            </a>
+                            <span class="text-xs text-gray-500 whitespace-nowrap">{{ row.start_date_formatted }}</span>
+                        </div>
+                        <p class="text-xs text-gray-400 mb-3">{{ row.type }}{% if row.bike %} · {{ row.bike }}{% endif %}</p>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 text-sm">
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Distance</p>
+                                <div class="flex items-center gap-2 mt-0.5">
+                                    <span class="font-mono text-gray-100">{{ "%.1f"|format(row.distance_km) }} km</span>
+                                    <div class="w-16 bg-gray-700 rounded-full h-1.5 overflow-hidden">
+                                        <div class="bg-orange-500 h-1.5 rounded-full" style="width: {{ [row.distance_km * 2, 100]|min }}%"></div>
                                     </div>
                                 </div>
-                            </td>
-                            <td class="p-3 text-gray-300 font-mono">{{ "%.1f"|format(row.average_speed_kmh or 0) }}</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Moving Time</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.moving_time_formatted }}</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Elapsed Time</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.elapsed_time_formatted }}</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Elevation</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.total_elevation_gain | int }} m</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Avg Speed</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ "%.1f"|format(row.average_speed_kmh or 0) }} km/h</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Avg HR</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ "%.0f"|format(row.average_heartrate) if row.average_heartrate else '--' }} bpm</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Avg Watts</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ "%.0f"|format(row.average_watts) if row.average_watts else '--' }} W</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Kudos</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.kudos_count or 0 }}</p>
+                            </div>
+                        </div>
+                        {% if row.description %}
+                        <p class="text-xs text-gray-400 mt-3 italic">"{{ row.description[:140] }}{% if row.description|length > 140 %}...{% endif %}"</p>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
             </div>
 
             <!-- Pagination Footer -->
@@ -144,11 +193,11 @@ HTML_TEMPLATE = """
                 <span>Showing page {{ page }} of {{ total_pages }} ({{ total_activities }} total activities)</span>
                 <div class="flex gap-2">
                     {% if page > 1 %}
-                    <a href="?bike={{ selected_bike }}&type={{ selected_type }}&date_range={{ selected_date_range }}&min_dist={{ selected_min_dist }}&page={{ page - 1 }}"
+                    <a href="?bike={{ selected_bike }}&type={{ selected_type }}&date_range={{ selected_date_range }}&min_dist={{ selected_min_dist }}{% if exclude_commutes %}&exclude_commutes=on{% endif %}&page={{ page - 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Previous</a>
                     {% endif %}
                     {% if page < total_pages %}
-                    <a href="?bike={{ selected_bike }}&type={{ selected_type }}&date_range={{ selected_date_range }}&min_dist={{ selected_min_dist }}&page={{ page + 1 }}"
+                    <a href="?bike={{ selected_bike }}&type={{ selected_type }}&date_range={{ selected_date_range }}&min_dist={{ selected_min_dist }}{% if exclude_commutes %}&exclude_commutes=on{% endif %}&page={{ page + 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Next</a>
                     {% endif %}
                 </div>
@@ -179,23 +228,222 @@ HTML_TEMPLATE = """
         });
 
         function filterTable() {
-            let input = document.getElementById('tableSearch');
-            let filter = input.value.toLowerCase();
-            let table = document.getElementById('activitiesTable');
-            let tr = table.getElementsByTagName('tr');
-
-            for (let i = 1; i < tr.length; i++) {
-                let td = tr[i].getElementsByClassName('ride-name')[0];
-                if (td) {
-                    let txtValue = td.textContent || td.innerText;
-                    if (txtValue.toLowerCase().indexOf(filter) > -1) {
-                        tr[i].style.display = "";
-                    } else {
-                        tr[i].style.display = "none";
-                    }
-                }
-            }
+            let filter = document.getElementById('tableSearch').value.toLowerCase();
+            document.querySelectorAll('#activityList .activity-card').forEach(card => {
+                let nameEl = card.querySelector('.ride-name');
+                let txtValue = nameEl ? (nameEl.textContent || nameEl.innerText) : '';
+                card.style.display = txtValue.toLowerCase().indexOf(filter) > -1 ? "" : "none";
+            });
         }
+
+        function decodePolyline(str, precision = 5) {
+            let index = 0, lat = 0, lng = 0;
+            const coordinates = [], factor = Math.pow(10, precision);
+            while (index < str.length) {
+                let byte = 0, shift = 0, result = 0;
+                do { byte = str.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+                lat += ((result & 1) ? ~(result >> 1) : (result >> 1));
+                shift = 0; result = 0;
+                do { byte = str.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+                lng += ((result & 1) ? ~(result >> 1) : (result >> 1));
+                coordinates.push([lat / factor, lng / factor]);
+            }
+            return coordinates;
+        }
+
+        const mapObserver = new IntersectionObserver((entries, observer) => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                observer.unobserve(entry.target);
+                const el = entry.target;
+                const points = decodePolyline(el.dataset.polyline);
+                if (!points.length) return;
+                const map = L.map(el, { scrollWheelZoom: false, attributionControl: false });
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+                L.polyline(points, { color: '#fc4c02', weight: 3, opacity: 0.9 }).addTo(map);
+                map.fitBounds(L.latLngBounds(points), { padding: [8, 8] });
+            });
+        }, { rootMargin: '150px' });
+
+        document.querySelectorAll('.activity-map[data-polyline]').forEach(el => mapObserver.observe(el));
+    </script>
+</body>
+</html>
+"""
+
+ROUTES_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Strava Routes</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans p-6">
+    <div class="max-w-7xl mx-auto">
+        <!-- Header -->
+        <header class="mb-6 flex justify-between items-center border-b border-gray-800 pb-4">
+            <div class="flex items-center gap-6">
+                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Strava Report Dashboard</h1>
+                <nav class="flex gap-2">
+                    <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Dashboard</a>
+                    <a href="/routes" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Routes</a>
+                </nav>
+            </div>
+            <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2 rounded-lg border border-gray-700 transition">Reset Filters</a>
+        </header>
+
+        <!-- Metrics Tile -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+            <div class="bg-gray-800 p-5 rounded-xl border border-gray-700 shadow">
+                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Saved Routes</p>
+                <p class="text-3xl font-extrabold mt-1 text-white">{{ total_routes }}</p>
+            </div>
+            {% if geo_name %}
+            <div class="bg-gray-800 p-5 rounded-xl border border-orange-500/50 shadow md:col-span-3">
+                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Location Matches</p>
+                <p class="text-lg font-semibold mt-1 text-gray-200">Routes within {{ radius_km }} km of "{{ geo_name }}"</p>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Search Form -->
+        <form method="GET" action="/routes" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+            <div class="lg:col-span-2">
+                <label class="block text-xs font-medium text-gray-400 mb-1">Search</label>
+                <input type="text" name="q" value="{{ selected_q }}" placeholder="Route name, keyword, or place (e.g. Box Hill)..."
+                       class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200 focus:outline-none focus:border-orange-500">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Search Radius</label>
+                <select name="radius_km" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                    {% for r in [5, 10, 25, 50, 100] %}
+                    <option value="{{ r }}" {% if radius_km == r %}selected{% endif %}>{{ r }} km</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Min Distance (km): <span id="distVal">{{ selected_min_dist }}</span></label>
+                <input type="range" name="min_dist" min="0" max="200" step="5" value="{{ selected_min_dist }}"
+                       oninput="document.getElementById('distVal').innerText=this.value"
+                       class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Min Elevation (m): <span id="elevVal">{{ selected_min_elevation }}</span></label>
+                <input type="range" name="min_elevation" min="0" max="3000" step="100" value="{{ selected_min_elevation }}"
+                       oninput="document.getElementById('elevVal').innerText=this.value"
+                       class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
+            </div>
+            <button type="submit" class="bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition sm:col-span-2 lg:col-span-1">Search Routes</button>
+        </form>
+
+        <!-- Route List Container -->
+        <div class="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden shadow mb-6">
+            <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-900/40">
+                <h3 class="font-semibold text-gray-200">Routes</h3>
+                <span class="text-sm text-gray-400">Page {{ page }} of {{ total_pages }}</span>
+            </div>
+
+            <div id="routeList" class="divide-y divide-gray-700/50">
+                {% for row in rows %}
+                <div class="route-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
+                    <div class="route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700"
+                         {% if row.polyline %}data-polyline="{{ row.polyline }}"{% endif %}>
+                        {% if not row.polyline %}
+                        <div class="w-full h-full flex items-center justify-center text-xs text-gray-500">No GPS data</div>
+                        {% endif %}
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex justify-between items-start gap-2 mb-2">
+                            <a href="https://www.strava.com/routes/{{ row.id }}" target="_blank" class="route-name text-orange-400 hover:text-orange-300 hover:underline font-medium text-base flex items-center gap-1">
+                                {{ row.name }}
+                                <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                            </a>
+                            <span class="text-xs text-gray-500 whitespace-nowrap">{{ row.created_at_formatted }}</span>
+                        </div>
+                        <p class="text-xs text-gray-400 mb-3">
+                            {{ row.type_label }}{% if row.location_label %} · {{ row.location_label }}{% endif %}
+                        </p>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 text-sm">
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Distance</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ "%.1f"|format(row.distance_km) }} km</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Elevation</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.elevation_gain | int }} m</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Private</p>
+                                <p class="text-gray-100 mt-0.5">{{ 'Yes' if row.private else 'No' }}</p>
+                            </div>
+                            {% if row.distance_from_search_km is not none %}
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">From Search</p>
+                                <p class="font-mono text-orange-400 mt-0.5">≈ {{ "%.1f"|format(row.distance_from_search_km) }} km</p>
+                            </div>
+                            {% endif %}
+                        </div>
+                        {% if row.description %}
+                        <p class="text-xs text-gray-400 mt-3 italic">"{{ row.description[:140] }}{% if row.description|length > 140 %}...{% endif %}"</p>
+                        {% endif %}
+                    </div>
+                </div>
+                {% else %}
+                <div class="p-8 text-center text-sm text-gray-500">No routes found. Run the routes pipeline to load your Strava routes.</div>
+                {% endfor %}
+            </div>
+
+            <!-- Pagination Footer -->
+            <div class="p-4 border-t border-gray-700 bg-gray-900/40 flex justify-between items-center text-sm text-gray-400">
+                <span>Showing page {{ page }} of {{ total_pages }} ({{ total_routes }} routes)</span>
+                <div class="flex gap-2">
+                    {% if page > 1 %}
+                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page - 1 }}"
+                       class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Previous</a>
+                    {% endif %}
+                    {% if page < total_pages %}
+                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page + 1 }}"
+                       class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Next</a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+    <script>
+        function decodePolyline(str, precision = 5) {
+            let index = 0, lat = 0, lng = 0;
+            const coordinates = [], factor = Math.pow(10, precision);
+            while (index < str.length) {
+                let byte = 0, shift = 0, result = 0;
+                do { byte = str.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+                lat += ((result & 1) ? ~(result >> 1) : (result >> 1));
+                shift = 0; result = 0;
+                do { byte = str.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+                lng += ((result & 1) ? ~(result >> 1) : (result >> 1));
+                coordinates.push([lat / factor, lng / factor]);
+            }
+            return coordinates;
+        }
+
+        const mapObserver = new IntersectionObserver((entries, observer) => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                observer.unobserve(entry.target);
+                const el = entry.target;
+                const points = decodePolyline(el.dataset.polyline);
+                if (!points.length) return;
+                const map = L.map(el, { scrollWheelZoom: false, attributionControl: false });
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+                L.polyline(points, { color: '#fc4c02', weight: 3, opacity: 0.9 }).addTo(map);
+                map.fitBounds(L.latLngBounds(points), { padding: [8, 8] });
+            });
+        }, { rootMargin: '150px' });
+
+        document.querySelectorAll('.route-map[data-polyline]').forEach(el => mapObserver.observe(el));
     </script>
 </body>
 </html>
@@ -208,18 +456,93 @@ def format_seconds(seconds):
     h, m = divmod(m, 60)
     return f"{h:02d}:{m:02d}:{s:02d}"
 
+
+def decode_polyline_points(polyline_str, precision=5):
+    index = 0
+    lat = 0
+    lng = 0
+    points = []
+    factor = 10 ** precision
+    while index < len(polyline_str):
+        result = 0
+        shift = 0
+        while True:
+            byte = ord(polyline_str[index]) - 63
+            index += 1
+            result |= (byte & 0x1F) << shift
+            shift += 5
+            if byte < 0x20:
+                break
+        lat += ~(result >> 1) if (result & 1) else (result >> 1)
+        result = 0
+        shift = 0
+        while True:
+            byte = ord(polyline_str[index]) - 63
+            index += 1
+            result |= (byte & 0x1F) << shift
+            shift += 5
+            if byte < 0x20:
+                break
+        lng += ~(result >> 1) if (result & 1) else (result >> 1)
+        points.append((lat / factor, lng / factor))
+    return points
+
+
+def polyline_to_svg_points(polyline_str, width=200, height=140, pad=8):
+    if not polyline_str:
+        return None
+    points = decode_polyline_points(polyline_str)
+    if len(points) < 2:
+        return None
+    lats = [p[0] for p in points]
+    lngs = [p[1] for p in points]
+    min_lat, max_lat = min(lats), max(lats)
+    min_lng, max_lng = min(lngs), max(lngs)
+    span_lat = (max_lat - min_lat) or 1e-9
+    span_lng = (max_lng - min_lng) or 1e-9
+    scale = min((width - 2 * pad) / span_lng, (height - 2 * pad) / span_lat)
+    offset_x = (width - span_lng * scale) / 2
+    offset_y = (height - span_lat * scale) / 2
+    return " ".join(
+        f"{offset_x + (lng - min_lng) * scale:.1f},{offset_y + (max_lat - lat) * scale:.1f}"
+        for lat, lng in points
+    )
+
+
+@lru_cache(maxsize=256)
+def geocode_place(query):
+    try:
+        response = requests.get(
+            NOMINATIM_SEARCH_URL,
+            params={"q": query, "format": "json", "limit": 1},
+            headers=NOMINATIM_HEADERS,
+            timeout=5,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if data:
+            return (
+                float(data[0]["lat"]),
+                float(data[0]["lon"]),
+                data[0].get("display_name", ""),
+            )
+    except (requests.RequestException, ValueError, KeyError):
+        pass
+    return None
+
 @app.route("/")
 def index():
     selected_bike = request.args.get("bike", "")
     selected_type = request.args.get("type", "")
     selected_date_range = request.args.get("date_range", "this_month")
     selected_min_dist = request.args.get("min_dist", "0")
+    exclude_commutes = request.args.get("exclude_commutes") == "on"
     page = int(request.args.get("page", 1))
-    page_size = 50
+    page_size = 20
     offset = (page - 1) * page_size
 
-    bikes_query = "SELECT DISTINCT bike FROM `secret-compass-181513.strava.activities_features` WHERE bike IS NOT NULL ORDER BY bike"
-    types_query = "SELECT DISTINCT type FROM `secret-compass-181513.strava.activities_features` WHERE type IS NOT NULL ORDER BY type"
+    bikes_query = f"SELECT DISTINCT bike FROM `{ACTIVITIES_TABLE}` WHERE bike IS NOT NULL ORDER BY bike"
+    types_query = f"SELECT DISTINCT type FROM `{ACTIVITIES_TABLE}` WHERE type IS NOT NULL ORDER BY type"
 
     bikes = [r.bike for r in client.query(bikes_query)]
     types = [r.type for r in client.query(types_query)]
@@ -243,6 +566,8 @@ def index():
     if selected_min_dist and float(selected_min_dist) > 0:
         where_clauses.append("distance_km >= @min_dist")
         query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
+    if exclude_commutes:
+        where_clauses.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
 
     now = datetime.utcnow()
     if selected_date_range == "this_month":
@@ -262,7 +587,7 @@ def index():
 
     metrics_query = f"""
         SELECT COUNT(*) AS total_count, SUM(distance_km) AS total_dist
-        FROM `secret-compass-181513.strava.activities_features`
+        FROM `{ACTIVITIES_TABLE}`
         WHERE {where_sql}
     """
     metrics_job = client.query(metrics_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params))
@@ -275,8 +600,9 @@ def index():
     data_query = f"""
         SELECT
             id, start_date, name, moving_time, elapsed_time, total_elevation_gain, bike, distance_km,
+            map_polyline, average_heartrate, average_watts, kudos_count, athlete_count, description,
             (average_speed * 3.6) AS average_speed_kmh
-        FROM `secret-compass-181513.strava.activities_features`
+        FROM `{ACTIVITIES_TABLE}`
         WHERE {where_sql}
         ORDER BY start_date DESC
         LIMIT {page_size} OFFSET {offset}
@@ -288,6 +614,10 @@ def index():
         row_dict = dict(row)
         row_dict["moving_time_formatted"] = format_seconds(row.moving_time)
         row_dict["elapsed_time_formatted"] = format_seconds(row.elapsed_time)
+        row_dict["start_date_formatted"] = (
+            row.start_date.strftime("%a %d %b %Y, %H:%M")
+            if row.start_date else ""
+        )
         rows.append(row_dict)
 
     chart_where = ["1=1"]
@@ -298,6 +628,8 @@ def index():
     if selected_date_range in ["this_month", "last_30", "this_year"]:
         chart_where.append("start_date >= @chart_start_date")
         chart_params.append(bigquery.ScalarQueryParameter("chart_start_date", "STRING", start_date_val))
+    if exclude_commutes:
+        chart_where.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
 
     chart_where_sql = " AND ".join(chart_where)
     chart_query = f"""
@@ -305,7 +637,7 @@ def index():
             FORMAT_DATE('%Y-%m-%d', DATE(TIMESTAMP_TRUNC(CAST(start_date AS TIMESTAMP), {date_trunc_unit}))) AS period,
             COALESCE(type, 'Unknown') AS activity_type,
             SUM(distance_km) AS total_dist
-        FROM `secret-compass-181513.strava.activities_features`
+        FROM `{ACTIVITIES_TABLE}`
         WHERE {chart_where_sql}
         GROUP BY period, activity_type
         ORDER BY period ASC
@@ -344,10 +676,108 @@ def index():
         selected_type=selected_type,
         selected_date_range=selected_date_range,
         selected_min_dist=selected_min_dist,
+        exclude_commutes=exclude_commutes,
         page=page,
         total_pages=total_pages,
         chart_mode=chart_mode,
         chart_data=chart_data
+    )
+
+@app.route("/routes")
+def routes():
+    selected_q = request.args.get("q", "").strip()
+    radius_km = int(request.args.get("radius_km", "25"))
+    selected_min_dist = request.args.get("min_dist", "0")
+    selected_min_elevation = request.args.get("min_elevation", "0")
+    page = int(request.args.get("page", 1))
+    page_size = 20
+    offset = (page - 1) * page_size
+
+    where_clauses = ["1=1"]
+    query_params = []
+
+    if selected_min_dist and float(selected_min_dist) > 0:
+        where_clauses.append("distance_km >= @min_dist")
+        query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
+
+    if selected_min_elevation and float(selected_min_elevation) > 0:
+        where_clauses.append("elevation_gain >= @min_elevation")
+        query_params.append(bigquery.ScalarQueryParameter("min_elevation", "FLOAT", float(selected_min_elevation)))
+
+    geo = geocode_place(selected_q) if selected_q else None
+    if selected_q:
+        text_clause = (
+            "(REGEXP_CONTAINS(LOWER(name), @pattern) "
+            "OR REGEXP_CONTAINS(LOWER(COALESCE(description, '')), @pattern) "
+            "OR LOWER(COALESCE(city, '')) LIKE @place_like)"
+        )
+        if geo:
+            where_clauses.append(
+                f"({text_clause} OR ST_DWITHIN(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat), @radius_m))"
+            )
+            query_params.extend([
+                bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
+                bigquery.ScalarQueryParameter("place_like", "STRING", f"%{selected_q.lower()}%"),
+                bigquery.ScalarQueryParameter("geo_lat", "FLOAT64", geo[0]),
+                bigquery.ScalarQueryParameter("geo_lng", "FLOAT64", geo[1]),
+                bigquery.ScalarQueryParameter("radius_m", "FLOAT64", radius_km * 1000),
+            ])
+        else:
+            where_clauses.append(text_clause)
+            query_params.extend([
+                bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
+                bigquery.ScalarQueryParameter("place_like", "STRING", f"%{selected_q.lower()}%"),
+            ])
+
+    where_sql = " AND ".join(where_clauses)
+    distance_select = ", ST_DISTANCE(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat)) AS distance_m" if geo else ""
+    order_sql = "distance_m ASC, updated_at DESC" if geo else "updated_at DESC"
+
+    count_query = f"""
+        SELECT COUNT(*) AS total_count
+        FROM `{ROUTES_TABLE}`
+        WHERE {where_sql}
+    """
+    total_routes = list(client.query(count_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params)))[0].total_count or 0
+    total_pages = max(1, (total_routes + page_size - 1) // page_size)
+
+    data_query = f"""
+        SELECT
+            id, name, description, type, distance_km, elevation_gain,
+            polyline, city, state, country, private, created_at{distance_select}
+        FROM `{ROUTES_TABLE}`
+        WHERE {where_sql}
+        ORDER BY {order_sql}
+        LIMIT {page_size} OFFSET {offset}
+    """
+
+    route_type_labels = {1: "Ride", 2: "Run"}
+    rows = []
+    for row in client.query(data_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params)):
+        row_dict = dict(row)
+        row_dict["svg_points"] = polyline_to_svg_points(row.polyline) if row.polyline else None
+        row_dict["type_label"] = route_type_labels.get(row.type, f"Type {row.type}" if row.type else "Route")
+        location_parts = [p for p in [row.city, row.country] if p]
+        row_dict["location_label"] = ", ".join(location_parts)
+        row_dict["created_at_formatted"] = (
+            row.created_at.strftime("%b %Y") if row.created_at else ""
+        )
+        row_dict["distance_from_search_km"] = (
+            row.distance_m / 1000 if geo and row.distance_m is not None else None
+        )
+        rows.append(row_dict)
+
+    return render_template_string(
+        ROUTES_TEMPLATE,
+        rows=rows,
+        total_routes=total_routes,
+        selected_q=selected_q,
+        radius_km=radius_km,
+        selected_min_dist=selected_min_dist,
+        selected_min_elevation=selected_min_elevation,
+        geo_name=geo[2] if geo else None,
+        page=page,
+        total_pages=total_pages,
     )
 
 if __name__ == "__main__":

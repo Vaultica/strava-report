@@ -1,11 +1,14 @@
 #!/bin/bash
 set -e
 
-echo "=== 1. Running Strava Ingestion ==="
+echo "=== 1. Running Strava Activity Ingestion ==="
 python /app/data_pipeline/get_strava_activities.py "$@"
 
-echo "=== 2. Running dbt Transformation ==="
+echo "=== 2. Running Strava Routes Ingestion ==="
+python /app/data_pipeline/get_strava_routes.py "$@"
+
+echo "=== 3. Running dbt Transformation (All Models) ==="
 cd /app
-dbt run --select activities_features --profiles-dir .
+dbt run --profiles-dir .
 
 echo "=== Pipeline Completed Successfully ==="
