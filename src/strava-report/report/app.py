@@ -15,6 +15,8 @@ HTML_TEMPLATE = """
     <title>Strava Performance Dashboard</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body class="bg-gray-900 text-gray-100 font-sans p-6">
     <div class="max-w-7xl mx-auto">
@@ -84,9 +86,9 @@ HTML_TEMPLATE = """
             </div>
         </div>
 
-        <!-- Data Table Container -->
+        <!-- Activity List Container -->
         <div class="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden shadow mb-6">
-            <!-- Table Header Toolbar (Search Box) -->
+            <!-- Header Toolbar (Search Box) -->
             <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-900/40">
                 <h3 class="font-semibold text-gray-200">Activities</h3>
                 <div class="w-72">
@@ -96,47 +98,69 @@ HTML_TEMPLATE = """
                 </div>
             </div>
 
-            <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse text-sm" id="activitiesTable">
-                    <thead>
-                        <tr class="bg-gray-900/60 text-gray-400 border-b border-gray-700 text-xs uppercase tracking-wider">
-                            <th class="p-3">Started At</th>
-                            <th class="p-3">Ride Name</th>
-                            <th class="p-3">Moving Time</th>
-                            <th class="p-3">Elapsed Time</th>
-                            <th class="p-3">Elevation (m)</th>
-                            <th class="p-3">Bike</th>
-                            <th class="p-3">Distance (km)</th>
-                            <th class="p-3">Avg Speed (km/h)</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-700/50">
-                        {% for row in rows %}
-                        <tr class="hover:bg-gray-700/30 transition">
-                            <td class="p-3 text-gray-300">{{ row.start_date }}</td>
-                            <td class="p-3 font-medium ride-name">
-                                <a href="https://www.strava.com/activities/{{ row.id }}" target="_blank" class="text-orange-400 hover:text-orange-300 hover:underline flex items-center gap-1">
-                                    {{ row.name }}
-                                    <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
-                                </a>
-                            </td>
-                            <td class="p-3 text-gray-300">{{ row.moving_time_formatted }}</td>
-                            <td class="p-3 text-gray-300">{{ row.elapsed_time_formatted }}</td>
-                            <td class="p-3 text-gray-300">{{ row.total_elevation_gain | int }}</td>
-                            <td class="p-3 text-gray-300">{{ row.bike or 'N/A' }}</td>
-                            <td class="p-3 text-gray-200">
-                                <div class="flex items-center gap-2">
-                                    <span class="w-12 text-right font-mono">{{ "%.1f"|format(row.distance_km) }}</span>
-                                    <div class="w-24 bg-gray-700 rounded-full h-2 overflow-hidden">
-                                        <div class="bg-orange-500 h-2 rounded-full" style="width: {{ [row.distance_km * 2, 100]|min }}%"></div>
+            <div id="activityList" class="divide-y divide-gray-700/50">
+                {% for row in rows %}
+                <div class="activity-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
+                    <div class="activity-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700"
+                         {% if row.map_polyline %}data-polyline="{{ row.map_polyline }}"{% endif %}>
+                        {% if not row.map_polyline %}
+                        <div class="w-full h-full flex items-center justify-center text-xs text-gray-500">No GPS data</div>
+                        {% endif %}
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex justify-between items-start gap-2 mb-2">
+                            <a href="https://www.strava.com/activities/{{ row.id }}" target="_blank" class="ride-name text-orange-400 hover:text-orange-300 hover:underline font-medium text-base flex items-center gap-1">
+                                {{ row.name }}
+                                <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                            </a>
+                            <span class="text-xs text-gray-500 whitespace-nowrap">{{ row.start_date_formatted }}</span>
+                        </div>
+                        <p class="text-xs text-gray-400 mb-3">{{ row.type }}{% if row.bike %} · {{ row.bike }}{% endif %}</p>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 text-sm">
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Distance</p>
+                                <div class="flex items-center gap-2 mt-0.5">
+                                    <span class="font-mono text-gray-100">{{ "%.1f"|format(row.distance_km) }} km</span>
+                                    <div class="w-16 bg-gray-700 rounded-full h-1.5 overflow-hidden">
+                                        <div class="bg-orange-500 h-1.5 rounded-full" style="width: {{ [row.distance_km * 2, 100]|min }}%"></div>
                                     </div>
                                 </div>
-                            </td>
-                            <td class="p-3 text-gray-300 font-mono">{{ "%.1f"|format(row.average_speed_kmh or 0) }}</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Moving Time</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.moving_time_formatted }}</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Elapsed Time</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.elapsed_time_formatted }}</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Elevation</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.total_elevation_gain | int }} m</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Avg Speed</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ "%.1f"|format(row.average_speed_kmh or 0) }} km/h</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Avg HR</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ "%.0f"|format(row.average_heartrate) if row.average_heartrate else '--' }} bpm</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Avg Watts</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ "%.0f"|format(row.average_watts) if row.average_watts else '--' }} W</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Kudos</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.kudos_count or 0 }}</p>
+                            </div>
+                        </div>
+                        {% if row.description %}
+                        <p class="text-xs text-gray-400 mt-3 italic">"{{ row.description[:140] }}{% if row.description|length > 140 %}...{% endif %}"</p>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
             </div>
 
             <!-- Pagination Footer -->
@@ -179,23 +203,44 @@ HTML_TEMPLATE = """
         });
 
         function filterTable() {
-            let input = document.getElementById('tableSearch');
-            let filter = input.value.toLowerCase();
-            let table = document.getElementById('activitiesTable');
-            let tr = table.getElementsByTagName('tr');
-
-            for (let i = 1; i < tr.length; i++) {
-                let td = tr[i].getElementsByClassName('ride-name')[0];
-                if (td) {
-                    let txtValue = td.textContent || td.innerText;
-                    if (txtValue.toLowerCase().indexOf(filter) > -1) {
-                        tr[i].style.display = "";
-                    } else {
-                        tr[i].style.display = "none";
-                    }
-                }
-            }
+            let filter = document.getElementById('tableSearch').value.toLowerCase();
+            document.querySelectorAll('#activityList .activity-card').forEach(card => {
+                let nameEl = card.querySelector('.ride-name');
+                let txtValue = nameEl ? (nameEl.textContent || nameEl.innerText) : '';
+                card.style.display = txtValue.toLowerCase().indexOf(filter) > -1 ? "" : "none";
+            });
         }
+
+        function decodePolyline(str, precision = 5) {
+            let index = 0, lat = 0, lng = 0;
+            const coordinates = [], factor = Math.pow(10, precision);
+            while (index < str.length) {
+                let byte = 0, shift = 0, result = 0;
+                do { byte = str.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+                lat += ((result & 1) ? ~(result >> 1) : (result >> 1));
+                shift = 0; result = 0;
+                do { byte = str.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+                lng += ((result & 1) ? ~(result >> 1) : (result >> 1));
+                coordinates.push([lat / factor, lng / factor]);
+            }
+            return coordinates;
+        }
+
+        const mapObserver = new IntersectionObserver((entries, observer) => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                observer.unobserve(entry.target);
+                const el = entry.target;
+                const points = decodePolyline(el.dataset.polyline);
+                if (!points.length) return;
+                const map = L.map(el, { scrollWheelZoom: false, attributionControl: false });
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19 }).addTo(map);
+                L.polyline(points, { color: '#fc4c02', weight: 3, opacity: 0.9 }).addTo(map);
+                map.fitBounds(L.latLngBounds(points), { padding: [8, 8] });
+            });
+        }, { rootMargin: '150px' });
+
+        document.querySelectorAll('.activity-map[data-polyline]').forEach(el => mapObserver.observe(el));
     </script>
 </body>
 </html>
@@ -215,7 +260,7 @@ def index():
     selected_date_range = request.args.get("date_range", "this_month")
     selected_min_dist = request.args.get("min_dist", "0")
     page = int(request.args.get("page", 1))
-    page_size = 50
+    page_size = 20
     offset = (page - 1) * page_size
 
     bikes_query = "SELECT DISTINCT bike FROM `secret-compass-181513.strava.activities_features` WHERE bike IS NOT NULL ORDER BY bike"
@@ -275,6 +320,7 @@ def index():
     data_query = f"""
         SELECT
             id, start_date, name, moving_time, elapsed_time, total_elevation_gain, bike, distance_km,
+            map_polyline, average_heartrate, average_watts, kudos_count, athlete_count, description,
             (average_speed * 3.6) AS average_speed_kmh
         FROM `secret-compass-181513.strava.activities_features`
         WHERE {where_sql}
@@ -288,6 +334,10 @@ def index():
         row_dict = dict(row)
         row_dict["moving_time_formatted"] = format_seconds(row.moving_time)
         row_dict["elapsed_time_formatted"] = format_seconds(row.elapsed_time)
+        row_dict["start_date_formatted"] = (
+            row.start_date.strftime("%a %d %b %Y, %H:%M")
+            if row.start_date else ""
+        )
         rows.append(row_dict)
 
     chart_where = ["1=1"]
