@@ -12,7 +12,7 @@ Two enhancements to the Strava report dashboard:
 
 | # | Enhancement | Summary |
 |---|-------------|---------|
-| 1 | **Activity map preview** | Expandable rows in the Activities table that reveal an interactive map of the activity's route plus extended activity stats. |
+| 1 | **Activity map preview** | Each activity renders as a single full-width line with an interactive map of its route on the left and data fields on the right (no collapsible rows). |
 | 2 | **Routes tab with smart search** | A new "Routes" tab listing Strava saved routes, searchable by name/description **and by geographic location** (e.g. "show my routes near Box Hill"). |
 
 Both features rely on the same underlying data source: the **Google-encoded polyline** that Strava returns for activities and routes.
@@ -48,17 +48,29 @@ Both features rely on the same underlying data source: the **Google-encoded poly
 
 ---
 
-## 3. Feature 1 — Activity Map Preview (Expandable Rows)
+## 3. Feature 1 — Activity Map Preview (Activity List)
 
 ### 3.1 UX
 
-- Each row in the Activities table gets a chevron toggle (the current UI already shows a `↓` affordance).
-- Clicking a row (or the chevron) expands an inline detail panel below the row containing:
-  - **Map:** interactive Leaflet map (~300px tall, rounded corners) with the route drawn in Strava orange (`#fc4c02`), fit to the polyline bounds. Dark tile layer (`https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png`) to match the existing theme.
-  - **Extended stats:** average heart rate, average watts, kudos, athlete count, description, gear — fields already present in `activities_features` but not shown in the table.
-  - Link to the full activity on Strava (already exists).
-- Maps are **lazy-initialized** on first expand only (avoids dozens of map instances per page).
-- Rows with no polyline show "No GPS data available for this activity."
+The Activities table is replaced by an **activity list**: one activity per line, rendered as a horizontal card (dark theme, `bg-gray-800` card with border, consistent with existing panels):
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│ ┌──────────────┐  Morning Ride — Sun 24 Nov        [View on Strava ↗]   │
+│ │              │  Started 06:47 · Ride · Trek Emonda                    │
+│ │     MAP      │  Distance 42.1 km   Moving 1:32:11   Elev 512 m        │
+│ │  (route,     │  Avg Speed 27.5 km/h  Avg HR 142  Avg Watts 187        │
+│ │  orange      │  Kudos 3 · 1 athlete                                   │
+│ │  line)       │  "Felt strong on the climbs..."                        │
+│ └──────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Left:** interactive Leaflet map (fixed ~200×140px, rounded corners) with the route drawn in Strava orange (`#fc4c02`), fit to the polyline bounds. Dark tile layer (`https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png`) to match the existing theme.
+- **Right:** activity name (Strava link preserved), start time, type, bike, distance (with the existing orange progress bar), moving/elapsed time, elevation, avg speed, plus the extended stats already in `activities_features` but not shown today: average heart rate, average watts, kudos, athlete count, and description.
+- Activities with no polyline render the same card with a placeholder block ("No GPS data") on the left instead of a map.
+- Map initialization is **viewport-based** (IntersectionObserver): each card's Leaflet map initializes only when scrolled into view, so a page stays fast. Page size drops from 50 to 20 to bound tile requests.
+- No collapsible behavior: all data fields are permanently visible, one activity per line.
 
 ### 3.2 Pipeline changes (`data_pipeline/get_strava_activities.py`)
 
@@ -87,9 +99,11 @@ if col == 'map_polyline':
 ### 3.5 Report changes (`report/app.py`)
 
 - Add `map_polyline`, `average_heartrate`, `average_watts`, `kudos_count`, `athlete_count`, `description` to the data query's SELECT list.
-- Template: wrap each activity row in a pair of `<tr>` elements (main row + hidden detail row). Toggle via a small vanilla JS function (consistent with the existing `filterTable()` approach — no framework).
+- Replace the `<table>` with a vertically stacked list of horizontal activity cards (CSS grid: fixed-width map cell + fluid data cell). No row toggles or hidden detail rows.
 - Add Leaflet CSS/JS via CDN (`unpkg.com/leaflet@1.9.4`) and a ~30-line Google polyline decoder (no dependency needed for decoding; `polyline` npm libs are unnecessary).
-- Preserve existing behavior: table search (`filterTable`), pagination links, filters must keep working with the new detail rows (detail rows hidden/shown with the parent row).
+- Initialize each card's map via IntersectionObserver; store the decoded polyline on the card element as a data attribute.
+- Preserve existing behavior: table search (`filterTable`) filters activity cards on name (cards carry a `ride-name` class as today); pagination links and filters keep working. Reduce `page_size` from 50 to 20 in the index handler.
+- Keep a compact header row above the list (date / name / distance / speed column labels) so the card fields stay scannable, or drop it if visual testing shows the cards are self-explanatory — decide at implementation time.
 
 ---
 
@@ -101,7 +115,7 @@ if col == 'map_polyline':
 - Routes page layout:
   - **Search bar** accepting free text: route name, description keywords, **or a place name** ("Richmond Park", "Box Hill"). A radius selector (5 / 10 / 25 / 50 km) applies to location matches.
   - **Filters:** activity type (ride/run), min distance, max elevation gain.
-  - **Route list:** cards or table rows with a **mini map thumbnail** (static-rendered polyline snapshot on first load; full Leaflet on expand, reusing the Feature 1 component), plus name, distance, elevation gain, city/country, created date, and Strava link.
+  - **Route list:** cards or table rows with a **mini map thumbnail** (inline SVG polyline snapshot, reusing the Feature 1 decoding logic), plus name, distance, elevation gain, city/country, created date, and Strava link.
   - Route cards that matched **spatially** display a "≈ X km from <place>" badge.
 - Default sort: most recently updated. Spatial results sort by distance from the searched place.
 
@@ -173,8 +187,8 @@ ORDER BY distance_m NULLS LAST
 
 - Add `@app.route("/routes")` rendering a `ROUTES_TEMPLATE` (same Tailwind styling conventions).
 - Header links become tabs: Dashboard (`/`) and Routes (`/routes`), with an active-tab indicator.
-- Reuse the Leaflet map component and polyline decoder from Feature 1 (extract into a shared `{% block %}`/macro or an inline JS constant used by both templates).
-- Route thumbnails: to keep the page light, render thumbnails as small SVG polylines server-side (decode → normalize points → inline `<svg><polyline>`) or use lazy Leaflet only on expand. **Decision: inline SVG thumbnails** (zero tiles, zero JS cost, works at any zoom level of the page); full Leaflet map on expand.
+- Reuse the polyline decoder and Leaflet map component from Feature 1 (extract into a shared `{% block %}`/macro or an inline JS constant used by both templates).
+- Route thumbnails: to keep the page light, render thumbnails as small SVG polylines server-side (decode → normalize points → inline `<svg><polyline>`). **Decision: inline SVG thumbnails** (zero tiles, zero JS cost, works at any zoom level of the page).
 
 ---
 
@@ -182,7 +196,7 @@ ORDER BY distance_m NULLS LAST
 
 | Phase | Work | Dependency |
 |-------|------|------------|
-| 1 | Pipeline: add `map_polyline` to activity load; dbt passthrough; Flask expandable rows + Leaflet maps | None |
+| 1 | Pipeline: add `map_polyline` to activity load; dbt passthrough; Flask activity cards (map left, data right) + Leaflet | None |
 | 2 | Backfill historical activity polylines (rate-limit-bound, optional/parallel) | Phase 1 |
 | 3 | Routes pipeline (`get_strava_routes.py`), BigQuery table, dbt `routes_features` | Shared auth module refactor |
 | 4 | Routes tab UI + smart location search | Phase 3 |
@@ -194,7 +208,7 @@ Phases 1–2 and 3–5 are independently shippable.
 
 - **Pipeline:** unit tests for polyline extraction from nested `map` object (mirroring `test_get_strava_activities.py` patterns); test decoding + WKT assembly for routes.
 - **dbt:** schema tests on `routes_features` (not-null `id`, accepted `type` values); row-count sanity vs. `new_routes`.
-- **Report:** smoke tests with a stubbed BigQuery client — expandable-row markup renders, `/routes` returns 200, spatial query parameters bound correctly (no string interpolation of user input into SQL — all location params must use `ScalarQueryParameter`).
+- **Report:** smoke tests with a stubbed BigQuery client — activity card markup renders (map cell + data cell, one activity per line), `/routes` returns 200, spatial query parameters bound correctly (no string interpolation of user input into SQL — all location params must use `ScalarQueryParameter`).
 - **Manual:** verify privacy-zone gap behavior on one affected activity; verify Nominatim rate limiting handled (sleep/backoff) during backfill.
 
 ## 7. Risks & Mitigations
@@ -204,9 +218,9 @@ Phases 1–2 and 3–5 are independently shippable.
 | Strava API rate limits during backfill | Explicit sleeps; detail endpoint only used for backfill, never on the request path |
 | Nominatim availability / rate limits | 1 req/s throttle, caching, graceful `NULL` degradation; Nominatim usage policy compliance (no bulk geocoding without throttle) |
 | BQ dataset region lacking `ST_*` | Verify region early in Phase 3; geography ops are standard in all current regions |
-| Page weight with many maps | Lazy-init Leaflet, SVG thumbnails, decode-on-demand |
+| Page weight with many maps | Viewport-based (IntersectionObserver) Leaflet init, page size reduced to 20, SVG thumbnails on the Routes tab |
 | `insert_overwrite` lookback window hides backfilled old rows | Backfill directly into `activities_features` or temporarily raise `lookback_days` var |
-| Privacy zones truncate polylines | Accepted; display note in expanded panel when polyline endpoint gaps are detected |
+| Privacy zones truncate polylines | Accepted; display note in the activity card when polyline endpoint gaps are detected |
 
 ## 8. Out of Scope
 
