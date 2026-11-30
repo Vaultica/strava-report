@@ -85,6 +85,11 @@ def parse_arguments():
       default=None,
       help='Specific activity ID to fetch (overrides --num-activities)',
   )
+  parser.add_argument(
+      '--replace',
+      action='store_true',
+      help='Replace the destination table instead of appending',
+  )
   return parser.parse_args()
 
 
@@ -141,16 +146,16 @@ def transform_activities(activities_raw, selected_columns):
 
 
 def load_to_bigquery(
-    df, project_id=PROJECT_ID, table=DESTINATION_TABLE, schema=TABLE_SCHEMA
+    df, project_id=PROJECT_ID, table=DESTINATION_TABLE, schema=TABLE_SCHEMA, if_exists='append'
 ):
-  """Append DataFrame records to the target BigQuery table."""
-  print(f'Loading {len(df)} activities to BigQuery ({table})...')
+  """Load DataFrame records to the target BigQuery table."""
+  print(f'Loading {len(df)} activities to BigQuery ({table}) with if_exists={if_exists}...')
   gbq.to_gbq(
       df,
       destination_table=table,
       project_id=project_id,
       table_schema=schema,
-      if_exists='append',
+      if_exists=if_exists,
   )
   print(f'Successfully loaded {len(df)} activities to BigQuery.')
 
@@ -167,7 +172,8 @@ def main():
     return
 
   df = transform_activities(raw_activities, MY_COLS)
-  load_to_bigquery(df)
+  if_exists = 'replace' if args.replace else 'append'
+  load_to_bigquery(df, if_exists=if_exists)
 
 
 if __name__ == '__main__':
