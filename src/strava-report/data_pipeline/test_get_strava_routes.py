@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+
+import json
+import unittest
+from unittest.mock import MagicMock, patch
+
+import pandas as pd
+import get_strava_routes as app
+
+
+class TestRouteFetching(unittest.TestCase):
+
+  @patch("requests.get")
+  def test_fetch_athlete_id(self, mock_requests_get):
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {"id": 12345}
+    mock_requests_get.return_value = mock_resp
+
+    self.assertEqual(app.fetch_athlete_id("token"), 12345)
+
+  @patch("requests.get")
+  def test_fetch_routes_pagination(self, mock_requests_get):
+    mock_resp_p1 = MagicMock()
+    mock_resp_p1.json.return_value = [{"id": i} for i in range(30)]
+    mock_resp_p2 = MagicMock()
+    mock_resp_p2.json.return_value = [{"id": i} for i in range(30, 40)]
+
+    mock_requests_get.side_effect = [mock_resp_p1, mock_resp_p2]
+
+    res = app.fetch_routes("token", 12345, num_routes=40)
+    self.assertEqual(len(res), 40)
+    self.assertEqual(mock_requests_get.call_count, 2)
+
+  @patch("requests.get")
+  def test_fetch_routes_stops_on_empty_page(self, mock_requests_get):
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = []
+    mock_requests_get.return_value = mock_resp
+
+    self.assertEqual(app.fetch_routes("token", 12345, num_routes=100), [])
+
+
+class TestPolylineDecoding(unittest.TestCase):
+
+  def test_decode_route_points_canonical(self):
+    points = app.decode_route_points("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
+    self.assertEqual(
+        list(points), [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]
+    )
+
+  def test_decode_route_points_empty(self):
+    self.assertEqual(app.decode_route_points(None), [])
+    self.assertEqual(app.decode_route_points(""), [])
+
+
+class TestReverseGeocode(unittest.TestCase):
+
+  def setUp(self):
+    app._geo_cache.clear()
+
+  @patch("requests.get")
+  def test_reverse_geocode_extracts_address(self, mock_requests_get):
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {
+        "address": {"town": "Boxhill", "state": "Surrey", "country": "United Kingdom"}
+    }
+    mock_requests_get.return_value = mock_resp
+
+    city, state, country = app.reverse_geocode(51.2431, -0.2582)
+    self.assertEqual(city, "Boxhill")
+    self.assertEqual(state, "Surrey")
+    self.assertEqual(country, "United Kingdom")
+
+  def test_reverse_geocode_none_coords(self):
+    self.assertEqual(app.reverse_geocode(None, None), (None, None, None))
+
+  @patch("requests.get")
+  def test_reverse_geocode_failure_degrades(self, mock_requests_get):
+    mock_requests_get.side_effect = app.requests.RequestException("boom")
+
+    city, state, country = app.reverse_geocode(51.0, -0.1)
+    self.assertEqual((city, state, country), (None, None, None))
+
+
+class TestTransformRoutes(unittest.TestCase):
+
+  def setUp(self):
+    app._geo_cache.clear()
+    self.geocoder_patch = patch(
+        "get_strava_routes.reverse_geocode",
+        return_value=("Richmond", "England", "United Kingdom"),
+    )
+    self.geocoder_patch.start()
+    self.addCleanup(self.geocoder_patch.stop)
+
+  def test_transform_routes_schema_and_enrichment(self):
+    raw_routes = [
+        {
+            "id": 1263727,
+            "name": "Santa Cruz Century",
+            "description": "A big loop",
+            "type": 1,
+            "distance": 173625.6,
+            "elevation_gain": 2964.6,
+            "private": False,
+            "created_at": "2009-09-28T02:29:27Z",
+            "updated_at": "2017-07-04T16:48:36Z",
+            "map": {"summary_polyline": "_p~iF~ps|U_ulLnnqC_mqNvxq`@"},
+        },
+        {"id": 2, "name": "No Map Route", "type": 2, "private": True},
+    ]
+
+    df = app.transform_routes(raw_routes, app.MY_COLS)
+
+    self.assertIsInstance(df, pd.DataFrame)
+    self.assertEqual(list(df.columns), app.MY_COLS)
+
+    first = df.iloc[0]
+    self.assertEqual(first["start_lat"], 38.5)
+    self.assertEqual(first["start_lng"], -120.2)
+    self.assertEqual(first["city"], "Richmond")
+    coords = json.loads(first["coords_json"])
+    self.assertEqual(coords[0], [38.5, -120.2])
+    self.assertEqual(coords[-1], [43.252, -126.453])
+    self.assertEqual(
+        first["created_at"], pd.Timestamp("2009-09-28T02:29:27Z")
+    )
+    self.assertFalse(first["private"])
+
+    second = df.iloc[1]
+    self.assertTrue(pd.isna(second["polyline"]))
+    self.assertTrue(pd.isna(second["coords_json"]))
+    self.assertTrue(pd.isna(second["start_lat"]))
+    self.assertTrue(second["private"])
+
+
+class TestMainFlow(unittest.TestCase):
+
+  @patch("get_strava_routes.load_to_bigquery")
+  @patch("get_strava_routes.transform_routes")
+  @patch("get_strava_routes.fetch_routes")
+  @patch("get_strava_routes.fetch_athlete_id")
+  @patch("get_strava_routes.get_valid_token")
+  @patch("get_strava_routes.parse_arguments")
+  def test_main_pipeline_flow(
+      self,
+      mock_parse,
+      mock_token,
+      mock_athlete,
+      mock_fetch,
+      mock_transform,
+      mock_load,
+  ):
+    mock_parse.return_value = MagicMock(num_routes=100)
+    mock_token.return_value = "fake_token"
+    mock_athlete.return_value = 12345
+    mock_fetch.return_value = [{"id": 1}]
+    mock_df = MagicMock()
+    mock_transform.return_value = mock_df
+
+    app.main()
+
+    mock_fetch.assert_called_once_with("fake_token", 12345, num_routes=100)
+    mock_transform.assert_called_once_with([{"id": 1}], app.MY_COLS)
+    mock_load.assert_called_once_with(mock_df)
+
+
+if __name__ == "__main__":
+  unittest.main()
