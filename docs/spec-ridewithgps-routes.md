@@ -54,8 +54,11 @@ not need an equivalent of `get_valid_token`.
 
 ### 2.3 Constraints and caveats
 
-- **Units**: distances and elevation are reported in **metres** (to be
-  verified empirically on the first pull against a known route — see §8).
+- **Units**: distances and elevation are reported in **metres**. The report
+  is metric-only by design, so the pipeline stores metres as-is and the app
+  formats km/m from them (matching the existing Strava behaviour). Still
+  worth a one-off sanity check against a known route on the first pull —
+  see §8.
 - **Rate limits**: undocumented. Mitigate with a ~1 req/s throttle, matching
   the Nominatim throttle already used for reverse geocoding.
 - **Polyline resolution**: the `/polyline.json` geometry is the
@@ -231,8 +234,8 @@ Routes saved in both Strava and RWGPS will appear twice in the catalogue.
 | B. Auto-dedupe | Fuzzy-match on name + rounded start point / distance and collapse | Risky: false merges, opaque behaviour, hard to un-do |
 | C. Source filter | Badge + the §3.6 source dropdown so the user can view one platform at a time | Same cost as A, adds control |
 
-**Recommendation: A + C** (badges plus the source filter; no automatic
-dedupe). The catalogue is personal, the row count is small, and explicit
+**Decision: A + C (accepted)** — badges plus the source filter; no automatic
+dedupe. The catalogue is personal, the row count is small, and explicit
 filtering beats opaque fuzzy matching. An exact/near-duplicate highlighting
 flag can be revisited later if duplication becomes annoying in practice.
 
@@ -269,7 +272,7 @@ flag can be revisited later if duplication becomes annoying in practice.
 | Risk | Mitigation |
 |---|---|
 | Undocumented RWGPS rate limits | ~1 req/s throttle; skip-unchanged logic keeps steady-state request count near zero |
-| Distance/elevation unit mismatch | Verify against a known route on first pull; correct in transform if needed before prod |
+| Distance/elevation unit mismatch | Metric-only report; metres stored as-is. One-off sanity check against a known route on first pull |
 | Display-simplified polylines | Accepted for previews/search; documented (same limitation as Strava summary polylines) |
 | `routes_features` rebuild invalidates existing table | QA-first migration (§3.5); rebuild is cheap (small row count) |
 | RWGPS secret missing in QA/prod | Pipeline step skips with a warning instead of failing the job |
