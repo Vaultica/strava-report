@@ -1,10 +1,17 @@
 import os
+import re
 from datetime import datetime, timedelta
+from functools import lru_cache
+
+import requests
 from flask import Flask, render_template_string, request
 from google.cloud import bigquery
 
 app = Flask(__name__)
 client = bigquery.Client(project="secret-compass-181513")
+
+NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_HEADERS = {"User-Agent": "strava-report/1.0"}
 
 HTML_TEMPLATE = """
 <!DOCTYPE html>
@@ -22,7 +29,13 @@ HTML_TEMPLATE = """
     <div class="max-w-7xl mx-auto">
         <!-- Header -->
         <header class="mb-6 flex justify-between items-center border-b border-gray-800 pb-4">
-            <h1 class="text-2xl font-bold tracking-tight text-orange-500">Strava Report Dashboard</h1>
+            <div class="flex items-center gap-6">
+                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Strava Report Dashboard</h1>
+                <nav class="flex gap-2">
+                    <a href="/" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Dashboard</a>
+                    <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Routes</a>
+                </nav>
+            </div>
             <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2 rounded-lg border border-gray-700 transition">Reset Filters</a>
         </header>
 
@@ -246,12 +259,228 @@ HTML_TEMPLATE = """
 </html>
 """
 
+ROUTES_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Strava Routes</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans p-6">
+    <div class="max-w-7xl mx-auto">
+        <!-- Header -->
+        <header class="mb-6 flex justify-between items-center border-b border-gray-800 pb-4">
+            <div class="flex items-center gap-6">
+                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Strava Report Dashboard</h1>
+                <nav class="flex gap-2">
+                    <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Dashboard</a>
+                    <a href="/routes" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Routes</a>
+                </nav>
+            </div>
+            <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2 rounded-lg border border-gray-700 transition">Reset Filters</a>
+        </header>
+
+        <!-- Metrics Tile -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+            <div class="bg-gray-800 p-5 rounded-xl border border-gray-700 shadow">
+                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Saved Routes</p>
+                <p class="text-3xl font-extrabold mt-1 text-white">{{ total_routes }}</p>
+            </div>
+            {% if geo_name %}
+            <div class="bg-gray-800 p-5 rounded-xl border border-orange-500/50 shadow md:col-span-3">
+                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Location Matches</p>
+                <p class="text-lg font-semibold mt-1 text-gray-200">Routes within {{ radius_km }} km of "{{ geo_name }}"</p>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Search Form -->
+        <form method="GET" action="/routes" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+            <div class="lg:col-span-2">
+                <label class="block text-xs font-medium text-gray-400 mb-1">Search</label>
+                <input type="text" name="q" value="{{ selected_q }}" placeholder="Route name, keyword, or place (e.g. Box Hill)..."
+                       class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200 focus:outline-none focus:border-orange-500">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Search Radius</label>
+                <select name="radius_km" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                    {% for r in [5, 10, 25, 50, 100] %}
+                    <option value="{{ r }}" {% if radius_km == r %}selected{% endif %}>{{ r }} km</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Min Distance (km): <span id="distVal">{{ selected_min_dist }}</span></label>
+                <input type="range" name="min_dist" min="0" max="200" step="5" value="{{ selected_min_dist }}"
+                       oninput="document.getElementById('distVal').innerText=this.value"
+                       class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
+            </div>
+            <button type="submit" class="bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">Search Routes</button>
+        </form>
+
+        <!-- Route List Container -->
+        <div class="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden shadow mb-6">
+            <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-900/40">
+                <h3 class="font-semibold text-gray-200">Routes</h3>
+                <span class="text-sm text-gray-400">Page {{ page }} of {{ total_pages }}</span>
+            </div>
+
+            <div id="routeList" class="divide-y divide-gray-700/50">
+                {% for row in rows %}
+                <div class="route-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
+                    <div class="shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 flex items-center justify-center">
+                        {% if row.svg_points %}
+                        <svg viewBox="0 0 200 140" class="w-full h-full">
+                            <polyline points="{{ row.svg_points }}" fill="none" stroke="#fc4c02" stroke-width="2.5"
+                                      stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        {% else %}
+                        <div class="text-xs text-gray-500">No GPS data</div>
+                        {% endif %}
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex justify-between items-start gap-2 mb-2">
+                            <a href="https://www.strava.com/routes/{{ row.id }}" target="_blank" class="route-name text-orange-400 hover:text-orange-300 hover:underline font-medium text-base flex items-center gap-1">
+                                {{ row.name }}
+                                <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                            </a>
+                            <span class="text-xs text-gray-500 whitespace-nowrap">{{ row.created_at_formatted }}</span>
+                        </div>
+                        <p class="text-xs text-gray-400 mb-3">
+                            {{ row.type_label }}{% if row.location_label %} · {{ row.location_label }}{% endif %}
+                        </p>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 text-sm">
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Distance</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ "%.1f"|format(row.distance_km) }} km</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Elevation</p>
+                                <p class="font-mono text-gray-100 mt-0.5">{{ row.elevation_gain | int }} m</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Private</p>
+                                <p class="text-gray-100 mt-0.5">{{ 'Yes' if row.private else 'No' }}</p>
+                            </div>
+                            {% if row.distance_from_search_km is not none %}
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">From Search</p>
+                                <p class="font-mono text-orange-400 mt-0.5">≈ {{ "%.1f"|format(row.distance_from_search_km) }} km</p>
+                            </div>
+                            {% endif %}
+                        </div>
+                        {% if row.description %}
+                        <p class="text-xs text-gray-400 mt-3 italic">"{{ row.description[:140] }}{% if row.description|length > 140 %}...{% endif %}"</p>
+                        {% endif %}
+                    </div>
+                </div>
+                {% else %}
+                <div class="p-8 text-center text-sm text-gray-500">No routes found. Run the routes pipeline to load your Strava routes.</div>
+                {% endfor %}
+            </div>
+
+            <!-- Pagination Footer -->
+            <div class="p-4 border-t border-gray-700 bg-gray-900/40 flex justify-between items-center text-sm text-gray-400">
+                <span>Showing page {{ page }} of {{ total_pages }} ({{ total_routes }} routes)</span>
+                <div class="flex gap-2">
+                    {% if page > 1 %}
+                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&page={{ page - 1 }}"
+                       class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Previous</a>
+                    {% endif %}
+                    {% if page < total_pages %}
+                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&page={{ page + 1 }}"
+                       class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Next</a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
+"""
+
 def format_seconds(seconds):
     if not seconds:
         return "00:00:00"
     m, s = divmod(int(seconds), 60)
     h, m = divmod(m, 60)
     return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+def decode_polyline_points(polyline_str, precision=5):
+    index = 0
+    lat = 0
+    lng = 0
+    points = []
+    factor = 10 ** precision
+    while index < len(polyline_str):
+        result = 0
+        shift = 0
+        while True:
+            byte = ord(polyline_str[index]) - 63
+            index += 1
+            result |= (byte & 0x1F) << shift
+            shift += 5
+            if byte < 0x20:
+                break
+        lat += ~(result >> 1) if (result & 1) else (result >> 1)
+        result = 0
+        shift = 0
+        while True:
+            byte = ord(polyline_str[index]) - 63
+            index += 1
+            result |= (byte & 0x1F) << shift
+            shift += 5
+            if byte < 0x20:
+                break
+        lng += ~(result >> 1) if (result & 1) else (result >> 1)
+        points.append((lat / factor, lng / factor))
+    return points
+
+
+def polyline_to_svg_points(polyline_str, width=200, height=140, pad=8):
+    if not polyline_str:
+        return None
+    points = decode_polyline_points(polyline_str)
+    if len(points) < 2:
+        return None
+    lats = [p[0] for p in points]
+    lngs = [p[1] for p in points]
+    min_lat, max_lat = min(lats), max(lats)
+    min_lng, max_lng = min(lngs), max(lngs)
+    span_lat = (max_lat - min_lat) or 1e-9
+    span_lng = (max_lng - min_lng) or 1e-9
+    scale = min((width - 2 * pad) / span_lng, (height - 2 * pad) / span_lat)
+    offset_x = (width - span_lng * scale) / 2
+    offset_y = (height - span_lat * scale) / 2
+    return " ".join(
+        f"{offset_x + (lng - min_lng) * scale:.1f},{offset_y + (max_lat - lat) * scale:.1f}"
+        for lat, lng in points
+    )
+
+
+@lru_cache(maxsize=256)
+def geocode_place(query):
+    try:
+        response = requests.get(
+            NOMINATIM_SEARCH_URL,
+            params={"q": query, "format": "json", "limit": 1},
+            headers=NOMINATIM_HEADERS,
+            timeout=5,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if data:
+            return (
+                float(data[0]["lat"]),
+                float(data[0]["lon"]),
+                data[0].get("display_name", ""),
+            )
+    except (requests.RequestException, ValueError, KeyError):
+        pass
+    return None
 
 @app.route("/")
 def index():
@@ -398,6 +627,97 @@ def index():
         total_pages=total_pages,
         chart_mode=chart_mode,
         chart_data=chart_data
+    )
+
+@app.route("/routes")
+def routes():
+    selected_q = request.args.get("q", "").strip()
+    radius_km = int(request.args.get("radius_km", "25"))
+    selected_min_dist = request.args.get("min_dist", "0")
+    page = int(request.args.get("page", 1))
+    page_size = 20
+    offset = (page - 1) * page_size
+
+    where_clauses = ["1=1"]
+    query_params = []
+
+    if selected_min_dist and float(selected_min_dist) > 0:
+        where_clauses.append("distance_km >= @min_dist")
+        query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
+
+    geo = geocode_place(selected_q) if selected_q else None
+    if selected_q:
+        text_clause = (
+            "(REGEXP_CONTAINS(LOWER(name), @pattern) "
+            "OR REGEXP_CONTAINS(LOWER(COALESCE(description, '')), @pattern) "
+            "OR LOWER(COALESCE(city, '')) LIKE @place_like)"
+        )
+        if geo:
+            where_clauses.append(
+                f"({text_clause} OR ST_DWITHIN(route_geog, ST_GEOGPOINT(@geo_lat, @geo_lng), @radius_m))"
+            )
+            query_params.extend([
+                bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
+                bigquery.ScalarQueryParameter("place_like", "STRING", f"%{selected_q.lower()}%"),
+                bigquery.ScalarQueryParameter("geo_lat", "FLOAT64", geo[0]),
+                bigquery.ScalarQueryParameter("geo_lng", "FLOAT64", geo[1]),
+                bigquery.ScalarQueryParameter("radius_m", "FLOAT64", radius_km * 1000),
+            ])
+        else:
+            where_clauses.append(text_clause)
+            query_params.extend([
+                bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
+                bigquery.ScalarQueryParameter("place_like", "STRING", f"%{selected_q.lower()}%"),
+            ])
+
+    where_sql = " AND ".join(where_clauses)
+    distance_select = ", ST_DISTANCE(route_geog, ST_GEOGPOINT(@geo_lat, @geo_lng)) AS distance_m" if geo else ""
+    order_sql = "distance_m ASC, updated_at DESC" if geo else "updated_at DESC"
+
+    count_query = f"""
+        SELECT COUNT(*) AS total_count
+        FROM `secret-compass-181513.strava.routes_features`
+        WHERE {where_sql}
+    """
+    total_routes = list(client.query(count_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params)))[0].total_count or 0
+    total_pages = max(1, (total_routes + page_size - 1) // page_size)
+
+    data_query = f"""
+        SELECT
+            id, name, description, type, distance_km, elevation_gain,
+            polyline, city, state, country, private, created_at{distance_select}
+        FROM `secret-compass-181513.strava.routes_features`
+        WHERE {where_sql}
+        ORDER BY {order_sql}
+        LIMIT {page_size} OFFSET {offset}
+    """
+
+    route_type_labels = {1: "Ride", 2: "Run"}
+    rows = []
+    for row in client.query(data_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params)):
+        row_dict = dict(row)
+        row_dict["svg_points"] = polyline_to_svg_points(row.polyline) if row.polyline else None
+        row_dict["type_label"] = route_type_labels.get(row.type, f"Type {row.type}" if row.type else "Route")
+        location_parts = [p for p in [row.city, row.country] if p]
+        row_dict["location_label"] = ", ".join(location_parts)
+        row_dict["created_at_formatted"] = (
+            row.created_at.strftime("%b %Y") if row.created_at else ""
+        )
+        row_dict["distance_from_search_km"] = (
+            row.distance_m / 1000 if geo and row.distance_m is not None else None
+        )
+        rows.append(row_dict)
+
+    return render_template_string(
+        ROUTES_TEMPLATE,
+        rows=rows,
+        total_routes=total_routes,
+        selected_q=selected_q,
+        radius_km=radius_km,
+        selected_min_dist=selected_min_dist,
+        geo_name=geo[2] if geo else None,
+        page=page,
+        total_pages=total_pages,
     )
 
 if __name__ == "__main__":

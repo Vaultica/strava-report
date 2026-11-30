@@ -1,4 +1,5 @@
 flask
 google-cloud-bigquery
+requests
 gunicorn
 db-dtypes
