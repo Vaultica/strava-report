@@ -130,6 +130,50 @@ class TestStravaPipeline(unittest.TestCase):
     df = app.transform_activities(raw_activities, ["id", "start_latlng"])
     self.assertIsNone(df.iloc[0]["start_latlng"])
 
+  # --- Map Polyline Extraction Tests ---
+  def test_transform_activities_map_polyline_prefers_full(self):
+    raw_activities = [{
+        "id": 3,
+        "name": "Morning Ride",
+        "map": {
+            "id": "a3",
+            "polyline": "full_polyline",
+            "summary_polyline": "summary_polyline",
+        },
+    }]
+    df = app.transform_activities(raw_activities, ["id", "map_polyline"])
+    self.assertEqual(df.iloc[0]["map_polyline"], "full_polyline")
+
+  def test_transform_activities_map_polyline_falls_back_to_summary(self):
+    raw_activities = [{
+        "id": 4,
+        "name": "Evening Ride",
+        "map": {"id": "a4", "summary_polyline": "summary_polyline"},
+    }]
+    df = app.transform_activities(raw_activities, ["id", "map_polyline"])
+    self.assertEqual(df.iloc[0]["map_polyline"], "summary_polyline")
+
+  def test_transform_activities_map_polyline_missing(self):
+    raw_activities = [
+        {"id": 5, "name": "No Map Ride"},
+        {"id": 6, "name": "Empty Map Ride", "map": {}},
+        {"id": 7, "name": "Empty Polyline Ride", "map": {"summary_polyline": ""}},
+    ]
+    df = app.transform_activities(raw_activities, ["id", "map_polyline"])
+    for i in range(3):
+      self.assertIsNone(df.iloc[i]["map_polyline"])
+
+  def test_transform_activities_default_cols_include_map_polyline(self):
+    raw_activities = [{
+        "id": 8,
+        "name": "Lunch Ride",
+        "map": {"summary_polyline": "abc"},
+        "upload_id": 123,
+    }]
+    df = app.transform_activities(raw_activities, app.MY_COLS)
+    self.assertEqual(df.iloc[0]["map_polyline"], "abc")
+    self.assertEqual(df.iloc[0]["upload_id"], 123)
+
   # --- End-to-End Main Execution Flow ---
   @patch("get_strava_activities.load_to_bigquery")
   @patch("get_strava_activities.transform_activities")

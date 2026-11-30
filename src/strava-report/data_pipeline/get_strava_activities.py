@@ -6,7 +6,7 @@ import math
 import time
 from google.cloud import secretmanager
 import pandas as pd
-from pandas.io import gbq
+import pandas_gbq as gbq
 import requests
 from stravalib.client import Client
 
@@ -36,6 +36,7 @@ MY_COLS = [
     'location_country',
     'timezone',
     'start_latlng',
+    'map_polyline',
     'upload_id',
 ]
 
@@ -61,6 +62,7 @@ TABLE_SCHEMA = [
     {'name': 'location_country', 'type': 'STRING'},
     {'name': 'timezone', 'type': 'STRING'},
     {'name': 'start_latlng', 'type': 'STRING'},
+    {'name': 'map_polyline', 'type': 'STRING'},
     {'name': 'upload_id', 'type': 'INTEGER'},
 ]
 
@@ -170,9 +172,13 @@ def transform_activities(activities_raw, selected_columns):
   for activity in activities_raw:
     row = []
     for col in selected_columns:
-      val = activity.get(col, None)
-      if col == 'start_latlng' and isinstance(val, list):
-        val = ', '.join(map(str, val)) if val else None
+      if col == 'map_polyline':
+        map_obj = activity.get('map') or {}
+        val = map_obj.get('polyline') or map_obj.get('summary_polyline') or None
+      else:
+        val = activity.get(col, None)
+        if col == 'start_latlng' and isinstance(val, list):
+          val = ', '.join(map(str, val)) if val else None
       row.append(val)
     data.append(row)
 

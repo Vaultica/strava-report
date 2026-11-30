@@ -45,6 +45,7 @@ with raw_source as (
     end) as start_day,
 
     start_date_local,
+    map_polyline,
     round(total_elevation_gain, 0) as total_elevation_gain,
     type,
     gear_id,
