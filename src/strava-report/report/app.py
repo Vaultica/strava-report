@@ -311,11 +311,19 @@ ROUTES_TEMPLATE = """
         </div>
 
         <!-- Search Form -->
-        <form method="GET" action="/routes" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+        <form method="GET" action="/routes" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
             <div class="lg:col-span-2">
                 <label class="block text-xs font-medium text-gray-400 mb-1">Search</label>
                 <input type="text" name="q" value="{{ selected_q }}" placeholder="Route name, keyword, or place (e.g. Box Hill)..."
                        class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200 focus:outline-none focus:border-orange-500">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Source</label>
+                <select name="source" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                    <option value="" {% if not selected_source %}selected{% endif %}>All sources</option>
+                    <option value="strava" {% if selected_source == 'strava' %}selected{% endif %}>Strava</option>
+                    <option value="rwgps" {% if selected_source == 'rwgps' %}selected{% endif %}>RideWithGPS</option>
+                </select>
             </div>
             <div>
                 <label class="block text-xs font-medium text-gray-400 mb-1">Search Radius</label>
@@ -358,13 +366,14 @@ ROUTES_TEMPLATE = """
                     </div>
                     <div class="flex-1 min-w-0">
                         <div class="flex justify-between items-start gap-2 mb-2">
-                            <a href="https://www.strava.com/routes/{{ row.id }}" target="_blank" class="route-name text-orange-400 hover:text-orange-300 hover:underline font-medium text-base flex items-center gap-1">
+                            <a href="{{ row.external_url }}" target="_blank" class="route-name text-orange-400 hover:text-orange-300 hover:underline font-medium text-base flex items-center gap-1">
                                 {{ row.name }}
                                 <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
                             </a>
                             <span class="text-xs text-gray-500 whitespace-nowrap">{{ row.created_at_formatted }}</span>
                         </div>
-                        <p class="text-xs text-gray-400 mb-3">
+                        <p class="text-xs text-gray-400 mb-3 flex items-center gap-2">
+                            <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded {% if row.source == 'rwgps' %}bg-sky-500/20 text-sky-300 border border-sky-500/40{% else %}bg-orange-500/20 text-orange-300 border border-orange-500/40{% endif %}">{{ row.source_label }}</span>
                             {{ row.type_label }}{% if row.location_label %} · {{ row.location_label }}{% endif %}
                         </p>
                         <div class="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 text-sm">
@@ -393,7 +402,7 @@ ROUTES_TEMPLATE = """
                     </div>
                 </div>
                 {% else %}
-                <div class="p-8 text-center text-sm text-gray-500">No routes found. Run the routes pipeline to load your Strava routes.</div>
+                <div class="p-8 text-center text-sm text-gray-500">No routes found. Run the routes pipelines to load your Strava and RideWithGPS routes.</div>
                 {% endfor %}
             </div>
 
@@ -402,11 +411,11 @@ ROUTES_TEMPLATE = """
                 <span>Showing page {{ page }} of {{ total_pages }} ({{ total_routes }} routes)</span>
                 <div class="flex gap-2">
                     {% if page > 1 %}
-                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page - 1 }}"
+                    <a href="?q={{ selected_q }}&source={{ selected_source }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page - 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Previous</a>
                     {% endif %}
                     {% if page < total_pages %}
-                    <a href="?q={{ selected_q }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page + 1 }}"
+                    <a href="?q={{ selected_q }}&source={{ selected_source }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page + 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Next</a>
                     {% endif %}
                 </div>
@@ -689,12 +698,19 @@ def routes():
     radius_km = int(request.args.get("radius_km", "25"))
     selected_min_dist = request.args.get("min_dist", "0")
     selected_min_elevation = request.args.get("min_elevation", "0")
+    selected_source = request.args.get("source", "")
+    if selected_source not in ("", "strava", "rwgps"):
+        selected_source = ""
     page = int(request.args.get("page", 1))
     page_size = 20
     offset = (page - 1) * page_size
 
     where_clauses = ["1=1"]
     query_params = []
+
+    if selected_source:
+        where_clauses.append("source = @source")
+        query_params.append(bigquery.ScalarQueryParameter("source", "STRING", selected_source))
 
     if selected_min_dist and float(selected_min_dist) > 0:
         where_clauses.append("distance_km >= @min_dist")
@@ -744,7 +760,8 @@ def routes():
     data_query = f"""
         SELECT
             id, name, description, type, distance_km, elevation_gain,
-            polyline, city, state, country, private, created_at{distance_select}
+            polyline, city, state, country, private, created_at,
+            source, type_label, external_url{distance_select}
         FROM `{ROUTES_TABLE}`
         WHERE {where_sql}
         ORDER BY {order_sql}
@@ -756,7 +773,11 @@ def routes():
     for row in client.query(data_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params)):
         row_dict = dict(row)
         row_dict["svg_points"] = polyline_to_svg_points(row.polyline) if row.polyline else None
-        row_dict["type_label"] = route_type_labels.get(row.type, f"Type {row.type}" if row.type else "Route")
+        row_dict["type_label"] = (
+            row.type_label
+            or route_type_labels.get(row.type, f"Type {row.type}" if row.type else "Route")
+        )
+        row_dict["source_label"] = "RideWithGPS" if row.source == "rwgps" else "Strava"
         location_parts = [p for p in [row.city, row.country] if p]
         row_dict["location_label"] = ", ".join(location_parts)
         row_dict["created_at_formatted"] = (
@@ -775,6 +796,7 @@ def routes():
         radius_km=radius_km,
         selected_min_dist=selected_min_dist,
         selected_min_elevation=selected_min_elevation,
+        selected_source=selected_source,
         geo_name=geo[2] if geo else None,
         page=page,
         total_pages=total_pages,

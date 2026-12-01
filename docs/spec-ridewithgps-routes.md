@@ -202,13 +202,13 @@ file alongside the QA copy steps, following the
 
 ### 3.7 Job entrypoint
 
-`entrypoint.sh` gains a fifth step after the Strava routes step:
+`entrypoint.sh` gains a third ingestion step before the dbt run (the job now
+runs the full dbt build as its final step):
 
 1. Strava activities ingestion
-2. `dbt run --select activities_features`
-3. Strava routes ingestion
-4. RideWithGPS routes ingestion *(new)*
-5. `dbt run --select routes_features` *(moved after 4, since the model now unions both sources)*
+2. Strava routes ingestion
+3. RideWithGPS routes ingestion *(new)*
+4. `dbt run` (all models, including the multi-source `routes_features`)
 
 The RWGPS step is wrapped so a missing `rwgps_credentials` secret logs a
 clear warning and skips cleanly — i.e. the pipeline keeps working for
