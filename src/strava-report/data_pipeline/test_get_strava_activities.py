@@ -134,7 +134,9 @@ class TestStravaPipeline(unittest.TestCase):
       mock_transform,
       mock_load,
   ):
-    mock_parse.return_value = MagicMock(num_activities=30, activity_id=None)
+    mock_parse.return_value = MagicMock(
+        num_activities=30, activity_id=None, replace=False
+    )
     mock_token.return_value = "fake_token"
     mock_fetch.return_value = [{"id": 100}]
     mock_df = MagicMock()
@@ -148,7 +150,7 @@ class TestStravaPipeline(unittest.TestCase):
         "fake_token", num_activities=30, activity_id=None
     )
     mock_transform.assert_called_once_with([{"id": 100}], app.MY_COLS)
-    mock_load.assert_called_once_with(mock_df)
+    mock_load.assert_called_once_with(mock_df, if_exists="append")
 
 
 if __name__ == "__main__":
