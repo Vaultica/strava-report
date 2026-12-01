@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
+import geocoding
 import get_strava_routes as app
 
 
@@ -56,7 +57,7 @@ class TestPolylineDecoding(unittest.TestCase):
 class TestReverseGeocode(unittest.TestCase):
 
   def setUp(self):
-    app._geo_cache.clear()
+    geocoding._geo_cache.clear()
 
   @patch("requests.get")
   def test_reverse_geocode_extracts_address(self, mock_requests_get):
@@ -85,7 +86,7 @@ class TestReverseGeocode(unittest.TestCase):
 class TestTransformRoutes(unittest.TestCase):
 
   def setUp(self):
-    app._geo_cache.clear()
+    geocoding._geo_cache.clear()
     self.geocoder_patch = patch(
         "get_strava_routes.reverse_geocode",
         return_value=("Richmond", "England", "United Kingdom"),

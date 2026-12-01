@@ -3,13 +3,13 @@
 import argparse
 import json
 import os
-import time
 
 import pandas as pd
 import pandas_gbq as gbq
 import polyline
 import requests
 
+from geocoding import reverse_geocode
 from strava_auth import PROJECT_ID, get_valid_token
 
 # --- CONFIGURATION & CONSTANTS ---
@@ -17,10 +17,6 @@ DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.new_routes')
 
 STRAVA_API_BASE = 'https://www.strava.com/api/v3'
 ROUTES_PER_PAGE = 30
-
-NOMINATIM_REVERSE_URL = 'https://nominatim.openstreetmap.org/reverse'
-NOMINATIM_HEADERS = {'User-Agent': 'strava-report-pipeline/1.0'}
-REVERSE_GEOCODE_MIN_INTERVAL_S = 1.1
 
 MY_COLS = [
     'id',
@@ -40,6 +36,7 @@ MY_COLS = [
     'updated_at',
     'private',
     'fetched_at',
+    'source',
 ]
 
 TABLE_SCHEMA = [
@@ -60,10 +57,8 @@ TABLE_SCHEMA = [
     {'name': 'updated_at', 'type': 'TIMESTAMP'},
     {'name': 'private', 'type': 'BOOLEAN'},
     {'name': 'fetched_at', 'type': 'TIMESTAMP'},
+    {'name': 'source', 'type': 'STRING'},
 ]
-
-_geo_cache = {}
-_last_geocode_ts = 0.0
 
 
 def parse_arguments():
@@ -119,48 +114,6 @@ def decode_route_points(polyline_str):
   return polyline.decode(polyline_str)
 
 
-def reverse_geocode(lat, lng):
-  """Reverse-geocode a coordinate via Nominatim (throttled to ~1 req/s)."""
-  global _last_geocode_ts
-  if lat is None or lng is None:
-    return None, None, None
-
-  key = (round(lat, 4), round(lng, 4))
-  if key in _geo_cache:
-    return _geo_cache[key]
-
-  elapsed = time.time() - _last_geocode_ts
-  if elapsed < REVERSE_GEOCODE_MIN_INTERVAL_S:
-    time.sleep(REVERSE_GEOCODE_MIN_INTERVAL_S - elapsed)
-
-  try:
-    response = requests.get(
-        NOMINATIM_REVERSE_URL,
-        params={
-            'lat': lat,
-            'lon': lng,
-            'format': 'jsonv2',
-            'zoom': 10,
-            'addressdetails': 1,
-        },
-        headers=NOMINATIM_HEADERS,
-        timeout=10,
-    )
-    response.raise_for_status()
-    address = response.json().get('address', {})
-    result = (
-        address.get('city') or address.get('town') or address.get('village'),
-        address.get('state'),
-        address.get('country'),
-    )
-  except (requests.RequestException, ValueError):
-    result = (None, None, None)
-
-  _last_geocode_ts = time.time()
-  _geo_cache[key] = result
-  return result
-
-
 def transform_routes(routes_raw, selected_columns):
   """Transform raw route JSON into a cleaned DataFrame matching schema."""
   fetched_at = pd.Timestamp.now('UTC')
@@ -199,6 +152,7 @@ def transform_routes(routes_raw, selected_columns):
         ),
         'private': bool(route.get('private', False)),
         'fetched_at': fetched_at,
+        'source': 'strava',
     }
     data.append([row[col] for col in selected_columns])
 
