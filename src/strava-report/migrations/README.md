@@ -50,3 +50,37 @@ The file contains three steps — run them in order:
 
 - **Go live:** run STEP 3 of the migration, then run the pipelines and `dbt run`
   with the default prod configuration (no environment variables set).
+
+## 002_rwgps_routes.sql — RideWithGPS routes catalogue
+
+Run with `bq query --use_legacy_sql=false < migrations/002_rwgps_routes.sql`
+or paste the sections into the BigQuery console.
+
+The file contains two steps — run them in order:
+
+1. **QA prep** — refreshes `strava_qa.new_routes` from prod, adds the
+   `source STRING` column (idempotent), and creates an empty
+   `strava_qa.rwgps_routes` landing table (the pipeline appends to it; dbt
+   needs it to exist even if the `rwgps_credentials` secret is not set yet).
+   Then rebuild the model with the new unique key:
+
+   ```bash
+   dbt run --full-refresh --select routes_features --target qa
+   ```
+
+2. **Prod prep** — same `source` column and empty `strava.rwgps_routes`
+   landing table on the live dataset. Only run after QA testing passes.
+   Then, after deploying the updated pipeline image:
+
+   ```bash
+   dbt run --full-refresh --select routes_features
+   ```
+
+The full refresh is required once because `routes_features` changes its unique
+key from `id` to `route_key` (`strava:<id>` / `rwgps:<id>`) and gains the
+`source`, `external_url`, and `type_label` columns. Later runs are the usual
+incremental merge.
+
+QA usage is unchanged: load RWGPS rows with
+`BQ_DESTINATION_TABLE='strava_qa.rwgps_routes' python data_pipeline/get_ridewithgps_routes.py`
+and point the app at `strava_qa.routes_features` via `ROUTES_TABLE`.
