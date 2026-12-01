@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import unittest
+import json
 from unittest.mock import MagicMock, patch
 import pandas as pd
 import get_strava_activities as app
@@ -120,6 +121,36 @@ class TestStravaPipeline(unittest.TestCase):
     self.assertEqual(df.iloc[0]["map_polyline"], "abc")
     self.assertEqual(df.iloc[0]["upload_id"], 123)
 
+  # --- Activity Photos Tests ---
+  @patch("requests.get")
+  def test_fetch_activity_photos_success(self, mock_requests_get):
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = [
+        {"urls": {"600": "https://example.com/photo1.jpg"}},
+        {"urls": {"100": "https://example.com/photo2.jpg"}},
+        {"url": "https://example.com/photo3.jpg"},
+    ]
+    mock_requests_get.return_value = mock_resp
+
+    res = app.fetch_activity_photos("fake_token", 123)
+    self.assertIsNotNone(res)
+    parsed = json.loads(res)
+    self.assertEqual(parsed, [
+        "https://example.com/photo1.jpg",
+        "https://example.com/photo2.jpg",
+        "https://example.com/photo3.jpg",
+    ])
+
+  @patch("requests.get")
+  def test_fetch_activity_photos_failure(self, mock_requests_get):
+    mock_resp = MagicMock()
+    mock_resp.status_code = 404
+    mock_requests_get.return_value = mock_resp
+
+    res = app.fetch_activity_photos("fake_token", 123)
+    self.assertIsNone(res)
+
   # --- End-to-End Main Execution Flow ---
   @patch("get_strava_activities.load_to_bigquery")
   @patch("get_strava_activities.transform_activities")
@@ -149,7 +180,7 @@ class TestStravaPipeline(unittest.TestCase):
     mock_fetch.assert_called_once_with(
         "fake_token", num_activities=30, activity_id=None
     )
-    mock_transform.assert_called_once_with([{"id": 100}], app.MY_COLS)
+    mock_transform.assert_called_once_with([{"id": 100}], app.MY_COLS, token="fake_token")
     mock_load.assert_called_once_with(mock_df, if_exists="append")
 
 

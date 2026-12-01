@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import json
 import math
 import os
 
@@ -29,6 +30,7 @@ MY_COLS = [
     'average_temp',
     'moving_time',
     'photo_count',
+    'photos_json',
     'athlete_count',
     'comment_count',
     'description',
@@ -55,6 +57,7 @@ TABLE_SCHEMA = [
     {'name': 'average_temp', 'type': 'FLOAT'},
     {'name': 'moving_time', 'type': 'INTEGER'},
     {'name': 'photo_count', 'type': 'INTEGER'},
+    {'name': 'photos_json', 'type': 'STRING'},
     {'name': 'athlete_count', 'type': 'INTEGER'},
     {'name': 'comment_count', 'type': 'INTEGER'},
     {'name': 'description', 'type': 'STRING'},
@@ -126,15 +129,44 @@ def fetch_activities(token, num_activities=30, activity_id=None):
   return activities
 
 
-def transform_activities(activities_raw, selected_columns):
+def fetch_activity_photos(token, activity_id):
+  """Fetch photo URLs for a specific activity from Strava API."""
+  if not token:
+    return None
+  headers = {'Authorization': f'Bearer {token}'}
+  url = f'https://www.strava.com/api/v3/activities/{activity_id}/photos'
+  try:
+    response = requests.get(url, headers=headers, params={'size': 600})
+    if response.status_code == 200:
+      photos_data = response.json()
+      urls = []
+      for p in photos_data:
+        p_urls = p.get('urls') or {}
+        img_url = p_urls.get('600') or p_urls.get('100') or p.get('url')
+        if img_url:
+          urls.append(img_url)
+      return json.dumps(urls) if urls else None
+  except Exception as e:
+    print(f'Warning: failed to fetch photos for activity {activity_id}: {e}')
+  return None
+
+
+def transform_activities(activities_raw, selected_columns, token=None):
   """Transform raw JSON response into a cleaned DataFrame matching schema."""
   data = []
   for activity in activities_raw:
     row = []
+    activity_id = activity.get('id')
+    photo_count = activity.get('photo_count', 0)
     for col in selected_columns:
       if col == 'map_polyline':
         map_obj = activity.get('map') or {}
         val = map_obj.get('polyline') or map_obj.get('summary_polyline') or None
+      elif col == 'photos_json':
+        if token:
+          val = fetch_activity_photos(token, activity_id)
+        else:
+          val = None
       else:
         val = activity.get(col, None)
         if col == 'start_latlng' and isinstance(val, list):
@@ -171,7 +203,7 @@ def main():
     print('No activities returned.')
     return
 
-  df = transform_activities(raw_activities, MY_COLS)
+  df = transform_activities(raw_activities, MY_COLS, token=token)
   if_exists = 'replace' if args.replace else 'append'
   load_to_bigquery(df, if_exists=if_exists)
 

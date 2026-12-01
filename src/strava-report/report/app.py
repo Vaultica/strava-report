@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 
 import requests
-from flask import Flask, render_template_string, request
+from flask import Flask, render_template_string, request, Response
 from google.cloud import bigquery
 
 app = Flask(__name__)
@@ -26,7 +26,7 @@ HTML_TEMPLATE = """
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Strava Performance Dashboard</title>
+    <title>Stravia Dashboard</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -37,7 +37,7 @@ HTML_TEMPLATE = """
         <!-- Header -->
         <header class="mb-6 flex justify-between items-center border-b border-gray-800 pb-4">
             <div class="flex items-center gap-6">
-                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Strava Report Dashboard</h1>
+                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Stravia</h1>
                 <nav class="flex gap-2">
                     <a href="/" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Dashboard</a>
                     <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Routes</a>
@@ -126,9 +126,40 @@ HTML_TEMPLATE = """
             <div id="activityList" class="divide-y divide-gray-700/50">
                 {% for row in rows %}
                 <div class="activity-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
-                    <div class="activity-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700"
-                         {% if row.map_polyline %}data-polyline="{{ row.map_polyline }}"{% endif %}>
-                        {% if not row.map_polyline %}
+                    <div class="activity-map-container shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 relative overflow-hidden">
+                        {% if row.map_polyline %}
+                        <div class="activity-map w-full h-full absolute inset-0 {% if row.photos %}tab-map-pane{% endif %}" data-polyline="{{ row.map_polyline }}"></div>
+                        {% endif %}
+
+                        {% if row.photos %}
+                        <div class="activity-photos-carousel w-full h-full absolute inset-0 bg-gray-900 flex flex-col {% if row.map_polyline %}hidden tab-photos-pane{% endif %}" data-photos-carousel>
+                            <div class="flex-1 relative overflow-hidden flex items-center justify-center">
+                                {% for photo_url in row.photos %}
+                                <a href="{{ photo_url }}" target="_blank" class="absolute inset-0 w-full h-full photo-slide {% if not loop.first %}hidden{% endif %}">
+                                    <img src="{{ photo_url }}" alt="Activity photo" class="w-full h-full object-cover">
+                                </a>
+                                {% endfor %}
+                                {% if row.photos|length > 1 %}
+                                <button type="button" class="absolute left-1.5 top-1/2 -translate-y-1/2 bg-black/70 hover:bg-black text-white rounded-full w-6 h-6 flex items-center justify-center text-xs shadow transition carousel-prev z-10">‹</button>
+                                <button type="button" class="absolute right-1.5 top-1/2 -translate-y-1/2 bg-black/70 hover:bg-black text-white rounded-full w-6 h-6 flex items-center justify-center text-xs shadow transition carousel-next z-10">›</button>
+                                <div class="absolute bottom-1 left-0 right-0 flex justify-center gap-1 z-10 pointer-events-none">
+                                    {% for photo_url in row.photos %}
+                                    <span class="w-1.5 h-1.5 rounded-full bg-white/50 {% if loop.first %}bg-white shadow-sm{% endif %} dot-indicator"></span>
+                                    {% endfor %}
+                                </div>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        {% if row.map_polyline %}
+                        <div class="absolute top-2 right-2 z-[1000] flex bg-gray-900/80 backdrop-blur border border-gray-700 rounded-md text-[10px] overflow-hidden shadow">
+                            <button type="button" class="px-2 py-0.5 bg-orange-600 text-white font-medium tab-map transition" onclick="switchActivityCardView(this, 'map')">Map</button>
+                            <button type="button" class="px-2 py-0.5 text-gray-300 hover:text-white tab-photos transition" onclick="switchActivityCardView(this, 'photos')">Photos ({{ row.photos|length }})</button>
+                        </div>
+                        {% endif %}
+                        {% endif %}
+
+                        {% if not row.map_polyline and not row.photos %}
                         <div class="w-full h-full flex items-center justify-center text-xs text-gray-500">No GPS data</div>
                         {% endif %}
                     </div>
@@ -182,6 +213,20 @@ HTML_TEMPLATE = """
                         </div>
                         {% if row.description %}
                         <p class="text-xs text-gray-400 mt-3 italic">"{{ row.description[:140] }}{% if row.description|length > 140 %}...{% endif %}"</p>
+                        {% endif %}
+                        {% if row.photos %}
+                        <details class="mt-3 text-xs text-gray-400">
+                            <summary class="cursor-pointer text-orange-400 hover:text-orange-300 font-medium inline-flex items-center gap-1 select-none">
+                                📷 Photos ({{ row.photos|length }})
+                            </summary>
+                            <div class="flex gap-2 overflow-x-auto py-2 mt-2 scrollbar-thin">
+                                {% for photo_url in row.photos %}
+                                <a href="{{ photo_url }}" target="_blank" class="shrink-0 w-24 h-24 rounded-lg overflow-hidden border border-gray-700 hover:border-orange-500 transition shadow">
+                                    <img src="{{ photo_url }}" alt="Activity photo" class="w-full h-full object-cover">
+                                </a>
+                                {% endfor %}
+                            </div>
+                        </details>
                         {% endif %}
                     </div>
                 </div>
@@ -259,6 +304,7 @@ HTML_TEMPLATE = """
                 const points = decodePolyline(el.dataset.polyline);
                 if (!points.length) return;
                 const map = L.map(el, { scrollWheelZoom: false, attributionControl: false });
+                el._leaflet_map = map;
                 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
                 L.polyline(points, { color: '#fc4c02', weight: 3, opacity: 0.9 }).addTo(map);
                 map.fitBounds(L.latLngBounds(points), { padding: [8, 8] });
@@ -266,6 +312,57 @@ HTML_TEMPLATE = """
         }, { rootMargin: '150px' });
 
         document.querySelectorAll('.activity-map[data-polyline]').forEach(el => mapObserver.observe(el));
+
+        function switchActivityCardView(btn, viewType) {
+            const container = btn.closest('.activity-map-container');
+            const mapEl = container.querySelector('.activity-map');
+            const photosEl = container.querySelector('[data-photos-carousel]');
+            const tabMap = container.querySelector('.tab-map');
+            const tabPhotos = container.querySelector('.tab-photos');
+
+            if (viewType === 'map') {
+                if (mapEl) mapEl.classList.remove('hidden');
+                if (photosEl) photosEl.classList.add('hidden');
+                if (tabMap) { tabMap.className = 'px-2 py-0.5 bg-orange-600 text-white font-medium tab-map transition'; }
+                if (tabPhotos) { tabPhotos.className = 'px-2 py-0.5 text-gray-300 hover:text-white tab-photos transition'; }
+                if (mapEl && mapEl._leaflet_map) {
+                    window.setTimeout(() => {
+                        mapEl._leaflet_map.invalidateSize();
+                    }, 50);
+                }
+            } else {
+                if (mapEl) mapEl.classList.add('hidden');
+                if (photosEl) photosEl.classList.remove('hidden');
+                if (tabMap) { tabMap.className = 'px-2 py-0.5 text-gray-300 hover:text-white tab-map transition'; }
+                if (tabPhotos) { tabPhotos.className = 'px-2 py-0.5 bg-orange-600 text-white font-medium tab-photos transition'; }
+            }
+        }
+
+        // Carousel image cycling
+        document.addEventListener('click', function(e) {
+            if (e.target.classList.contains('carousel-next') || e.target.classList.contains('carousel-prev')) {
+                const carousel = e.target.closest('[data-photos-carousel]');
+                if (!carousel) return;
+                const slides = carousel.querySelectorAll('.photo-slide');
+                const dots = carousel.querySelectorAll('.dot-indicator');
+                if (slides.length <= 1) return;
+                let currentIndex = Array.from(slides).findIndex(s => !s.classList.contains('hidden'));
+                slides[currentIndex].classList.add('hidden');
+                if (dots[currentIndex]) dots[currentIndex].classList.remove('bg-white', 'shadow-sm');
+                if (dots[currentIndex]) dots[currentIndex].classList.add('bg-white/50');
+
+                if (e.target.classList.contains('carousel-next')) {
+                    currentIndex = (currentIndex + 1) % slides.length;
+                } else {
+                    currentIndex = (currentIndex - 1 + slides.length) % slides.length;
+                }
+                slides[currentIndex].classList.remove('hidden');
+                if (dots[currentIndex]) {
+                    dots[currentIndex].classList.remove('bg-white/50');
+                    dots[currentIndex].classList.add('bg-white', 'shadow-sm');
+                }
+            }
+        });
     </script>
 </body>
 </html>
@@ -277,7 +374,7 @@ ROUTES_TEMPLATE = """
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Strava Routes</title>
+    <title>Stravia Routes</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -287,7 +384,7 @@ ROUTES_TEMPLATE = """
         <!-- Header -->
         <header class="mb-6 flex justify-between items-center border-b border-gray-800 pb-4">
             <div class="flex items-center gap-6">
-                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Strava Report Dashboard</h1>
+                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Stravia</h1>
                 <nav class="flex gap-2">
                     <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Dashboard</a>
                     <a href="/routes" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Routes</a>
@@ -358,10 +455,14 @@ ROUTES_TEMPLATE = """
             <div id="routeList" class="divide-y divide-gray-700/50">
                 {% for row in rows %}
                 <div class="route-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
-                    <div class="route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700"
+                    <div class="relative route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 overflow-hidden {% if row.polyline %}cursor-pointer hover:border-orange-500 transition expand-map-el{% endif %}"
                          {% if row.polyline %}data-polyline="{{ row.polyline }}"{% endif %}>
                         {% if not row.polyline %}
                         <div class="w-full h-full flex items-center justify-center text-xs text-gray-500">No GPS data</div>
+                        {% else %}
+                        <div class="absolute bottom-2 right-2 z-[400] bg-gray-900/80 text-orange-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-600 shadow">
+                            Click to expand
+                        </div>
                         {% endif %}
                     </div>
                     <div class="flex-1 min-w-0">
@@ -399,6 +500,19 @@ ROUTES_TEMPLATE = """
                         {% if row.description %}
                         <p class="text-xs text-gray-400 mt-3 italic">"{{ row.description[:140] }}{% if row.description|length > 140 %}...{% endif %}"</p>
                         {% endif %}
+                        <div class="flex flex-wrap items-center gap-3 mt-3">
+                            {% if row.polyline %}
+                            <button type="button"
+                                    class="expand-map-btn text-xs bg-gray-700 hover:bg-gray-600 text-gray-200 px-2.5 py-1 rounded border border-gray-600 transition flex items-center gap-1">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+                                Expand Map
+                            </button>
+                            {% endif %}
+                            <a href="/routes/{{ row.route_key }}/download" class="text-xs bg-gray-700 hover:bg-gray-600 text-gray-200 px-2.5 py-1 rounded border border-gray-600 transition flex items-center gap-1">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                Download GPX
+                            </a>
+                        </div>
                     </div>
                 </div>
                 {% else %}
@@ -422,6 +536,18 @@ ROUTES_TEMPLATE = """
             </div>
         </div>
     </div>
+
+    <!-- Map Modal -->
+    <div id="mapModal" class="fixed inset-0 bg-black/80 z-[9999] flex items-center justify-center p-4 hidden">
+        <div class="bg-gray-800 border border-gray-700 rounded-xl max-w-4xl w-full h-[80vh] flex flex-col shadow-2xl overflow-hidden relative z-[10000]">
+            <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-900">
+                <h3 id="modalRouteName" class="font-bold text-lg text-orange-400">Route Map</h3>
+                <button onclick="closeMapModal()" class="text-gray-400 hover:text-white text-xl font-bold px-2">&times;</button>
+            </div>
+            <div id="modalMapContainer" class="flex-1 w-full bg-gray-900 relative z-10"></div>
+        </div>
+    </div>
+
     <script>
         function decodePolyline(str, precision = 5) {
             let index = 0, lat = 0, lng = 0;
@@ -453,6 +579,48 @@ ROUTES_TEMPLATE = """
         }, { rootMargin: '150px' });
 
         document.querySelectorAll('.route-map[data-polyline]').forEach(el => mapObserver.observe(el));
+
+        let modalMap = null;
+        function openMapModal(name, polylineStr) {
+            document.getElementById('modalRouteName').innerText = name;
+            document.getElementById('mapModal').classList.remove('hidden');
+            
+            const container = document.getElementById('modalMapContainer');
+            if (!modalMap) {
+                modalMap = L.map(container, { attributionControl: false });
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(modalMap);
+            } else {
+                modalMap.eachLayer(layer => {
+                    if (layer instanceof L.Polyline) modalMap.removeLayer(layer);
+                });
+            }
+
+            const points = decodePolyline(polylineStr);
+            if (points.length) {
+                const polylineLayer = L.polyline(points, { color: '#fc4c02', weight: 4, opacity: 0.9 }).addTo(modalMap);
+                modalMap.fitBounds(polylineLayer.getBounds(), { padding: [20, 20] });
+            }
+            setTimeout(() => modalMap.invalidateSize(), 100);
+        }
+
+        function closeMapModal() {
+            document.getElementById('mapModal').classList.add('hidden');
+        }
+
+        window.addEventListener('keydown', e => {
+            if (e.key === 'Escape') closeMapModal();
+        });
+
+        document.querySelectorAll('.expand-map-btn, .expand-map-el').forEach(el => {
+            el.addEventListener('click', () => {
+                const card = el.closest('.route-card');
+                const name = card?.querySelector('.route-name')?.innerText?.trim() || 'Route Map';
+                const polyline = card?.querySelector('[data-polyline]')?.dataset?.polyline;
+                if (polyline) {
+                    openMapModal(name, polyline);
+                }
+            });
+        });
     </script>
 </body>
 </html>
@@ -467,33 +635,44 @@ def format_seconds(seconds):
 
 
 def decode_polyline_points(polyline_str, precision=5):
+    if not polyline_str or not isinstance(polyline_str, str):
+        return []
     index = 0
     lat = 0
     lng = 0
     points = []
     factor = 10 ** precision
-    while index < len(polyline_str):
-        result = 0
-        shift = 0
-        while True:
-            byte = ord(polyline_str[index]) - 63
-            index += 1
-            result |= (byte & 0x1F) << shift
-            shift += 5
-            if byte < 0x20:
+    try:
+        while index < len(polyline_str):
+            result = 0
+            shift = 0
+            while True:
+                if index >= len(polyline_str):
+                    break
+                byte = ord(polyline_str[index]) - 63
+                index += 1
+                result |= (byte & 0x1F) << shift
+                shift += 5
+                if byte < 0x20:
+                    break
+            if index >= len(polyline_str):
                 break
-        lat += ~(result >> 1) if (result & 1) else (result >> 1)
-        result = 0
-        shift = 0
-        while True:
-            byte = ord(polyline_str[index]) - 63
-            index += 1
-            result |= (byte & 0x1F) << shift
-            shift += 5
-            if byte < 0x20:
-                break
-        lng += ~(result >> 1) if (result & 1) else (result >> 1)
-        points.append((lat / factor, lng / factor))
+            lat += ~(result >> 1) if (result & 1) else (result >> 1)
+            result = 0
+            shift = 0
+            while True:
+                if index >= len(polyline_str):
+                    break
+                byte = ord(polyline_str[index]) - 63
+                index += 1
+                result |= (byte & 0x1F) << shift
+                shift += 5
+                if byte < 0x20:
+                    break
+            lng += ~(result >> 1) if (result & 1) else (result >> 1)
+            points.append((lat / factor, lng / factor))
+    except Exception:
+        pass
     return points
 
 
@@ -530,6 +709,9 @@ def geocode_place(query):
         response.raise_for_status()
         data = response.json()
         if data:
+            importance = float(data[0].get("importance", 0) or 0)
+            if importance < 0.25:
+                return None
             return (
                 float(data[0]["lat"]),
                 float(data[0]["lon"]),
@@ -609,7 +791,7 @@ def index():
     data_query = f"""
         SELECT
             id, start_date, name, moving_time, elapsed_time, total_elevation_gain, bike, distance_km,
-            map_polyline, average_heartrate, average_watts, kudos_count, athlete_count, description,
+            map_polyline, average_heartrate, average_watts, kudos_count, athlete_count, description, photos_json,
             (average_speed * 3.6) AS average_speed_kmh
         FROM `{ACTIVITIES_TABLE}`
         WHERE {where_sql}
@@ -621,13 +803,29 @@ def index():
     rows = []
     for row in query_job:
         row_dict = dict(row)
+        print("ROW DICT:", dict(row))
         row_dict["moving_time_formatted"] = format_seconds(row.moving_time)
         row_dict["elapsed_time_formatted"] = format_seconds(row.elapsed_time)
         row_dict["start_date_formatted"] = (
             row.start_date.strftime("%a %d %b %Y, %H:%M")
             if row.start_date else ""
         )
+        photos = []
+        raw_photos = row_dict.get("photos_json")
+        print("DEBUG raw_photos:", repr(raw_photos), "row_dict keys:", list(row_dict.keys()))
+        if raw_photos:
+            if isinstance(raw_photos, list):
+                photos = raw_photos
+            elif isinstance(raw_photos, str):
+                try:
+                    parsed = json.loads(raw_photos)
+                    if isinstance(parsed, list):
+                        photos = parsed
+                except Exception:
+                    pass
+        row_dict["photos"] = photos
         rows.append(row_dict)
+    print("DEBUG final rows[0]['photos']:", rows[0]["photos"] if rows else "no rows")
 
     chart_where = ["1=1"]
     chart_params = []
@@ -675,6 +873,7 @@ def index():
         "datasets": datasets
     }
 
+    print("INDEX ROWS LENGTH:", len(rows), "FIRST ROW PHOTOS:", rows[0]["photos"] if rows else "none")
     return render_template_string(
         HTML_TEMPLATE,
         rows=rows,
@@ -759,7 +958,7 @@ def routes():
 
     data_query = f"""
         SELECT
-            id, name, description, type, distance_km, elevation_gain,
+            route_key, id, name, description, type, distance_km, elevation_gain,
             polyline, city, state, country, private, created_at,
             source, type_label, external_url{distance_select}
         FROM `{ROUTES_TABLE}`
@@ -772,6 +971,7 @@ def routes():
     rows = []
     for row in client.query(data_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params)):
         row_dict = dict(row)
+        row_dict["route_key"] = row.route_key
         row_dict["svg_points"] = polyline_to_svg_points(row.polyline) if row.polyline else None
         row_dict["type_label"] = (
             row.type_label
@@ -800,6 +1000,57 @@ def routes():
         geo_name=geo[2] if geo else None,
         page=page,
         total_pages=total_pages,
+    )
+
+@app.route("/routes/<path:route_key>/download")
+def download_route_gpx(route_key):
+    query = f"""
+        SELECT name, polyline, coords_json
+        FROM `{ROUTES_TABLE}`
+        WHERE route_key = @route_key
+        LIMIT 1
+    """
+    params = [bigquery.ScalarQueryParameter("route_key", "STRING", route_key)]
+    results = list(client.query(query, job_config=bigquery.QueryJobConfig(query_parameters=params)))
+    if not results:
+        return "Route not found", 404
+    row = results[0]
+    route_name = row.name or "route"
+    safe_name = "".join(c if c.isalnum() else "_" for c in route_name)
+
+    points = []
+    if row.coords_json:
+        import json
+        try:
+            coords = json.loads(row.coords_json)
+            for pt in coords:
+                if isinstance(pt, list) and len(pt) >= 2:
+                    points.append((float(pt[0]), float(pt[1])))
+        except Exception:
+            pass
+    if not points and row.polyline:
+        points = decode_polyline_points(row.polyline)
+
+    gpx_lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<gpx version="1.1" creator="strava-report" xmlns="http://www.topografix.com/GPX/1/1">',
+        f'  <metadata><name>{route_name}</name></metadata>',
+        '  <trk>',
+        f'    <name>{route_name}</name>',
+        '    <trkseg>'
+    ]
+    for lat, lon in points:
+        gpx_lines.append(f'      <trkpt lat="{lat}" lon="{lon}"></trkpt>')
+    gpx_lines.extend([
+        '    </trkseg>',
+        '  </trk>',
+        '</gpx>'
+    ])
+    gpx_xml = "\n".join(gpx_lines)
+    return Response(
+        gpx_xml,
+        mimetype="application/gpx+xml",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}.gpx"'}
     )
 
 if __name__ == "__main__":

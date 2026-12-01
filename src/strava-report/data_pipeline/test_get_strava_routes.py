@@ -152,7 +152,7 @@ class TestMainFlow(unittest.TestCase):
       mock_transform,
       mock_load,
   ):
-    mock_parse.return_value = MagicMock(num_routes=100)
+    mock_parse.return_value = MagicMock(num_routes=100, replace=False)
     mock_token.return_value = "fake_token"
     mock_athlete.return_value = 12345
     mock_fetch.return_value = [{"id": 1}]
@@ -163,7 +163,7 @@ class TestMainFlow(unittest.TestCase):
 
     mock_fetch.assert_called_once_with("fake_token", 12345, num_routes=100)
     mock_transform.assert_called_once_with([{"id": 1}], app.MY_COLS)
-    mock_load.assert_called_once_with(mock_df)
+    mock_load.assert_called_once_with(mock_df, if_exists="append")
 
 
 if __name__ == "__main__":

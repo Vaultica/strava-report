@@ -86,7 +86,12 @@ def parse_arguments():
 
 
 def get_credentials():
-  """Load the RideWithGPS API credentials from Secret Manager."""
+  """Load the RideWithGPS API credentials from environment variables or Secret Manager."""
+  api_key = os.environ.get('RWGPS_API_KEY')
+  auth_token = os.environ.get('RWGPS_AUTH_TOKEN') or os.environ.get('RWGPS_API_SECRET')
+  if api_key and auth_token:
+    return {'api_key': api_key, 'auth_token': auth_token}
+
   creds = get_secret(SECRET_NAME)
   if not creds.get('api_key') or not creds.get('auth_token'):
     raise ValueError(
@@ -126,8 +131,19 @@ def fetch_route_polyline(credentials, route_id):
   response = requests_get_json(
       f'{RWGPS_API_BASE}/routes/{route_id}/polyline.json', auth=auth
   )
+  if isinstance(response, str):
+    return response
   if isinstance(response, dict):
-    return response.get('polyline') or None
+    val = response.get('data') or response.get('polyline')
+    if isinstance(val, str):
+      return val
+    if isinstance(val, dict):
+      sub_val = val.get('data') or val.get('polyline')
+      if isinstance(sub_val, str):
+        return sub_val
+    for v in response.values():
+      if isinstance(v, str) and len(v) > 10:
+        return v
   return None
 
 
@@ -140,9 +156,12 @@ def requests_get_json(url, auth=None, params=None):
 
 def decode_route_points(polyline_str):
   """Decode a Google-encoded polyline into a list of (lat, lng) tuples."""
-  if not polyline_str:
+  if not polyline_str or not isinstance(polyline_str, str):
     return []
-  return polyline.decode(polyline_str)
+  try:
+    return polyline.decode(polyline_str)
+  except Exception:
+    return []
 
 
 def get_existing_updated_at(table=DESTINATION_TABLE, project_id=PROJECT_ID):
