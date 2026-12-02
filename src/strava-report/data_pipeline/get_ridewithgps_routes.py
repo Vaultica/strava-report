@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Fetch saved routes from RideWithGPS and load them into BigQuery.
+
+Complements get_strava_routes.py: lands rows in the same 17-column shape
+plus a `source` column, so dbt can union both platforms into routes_features.
+"""
+
+import argparse
+import json
+import os
+import time
+
+import pandas as pd
+import pandas_gbq as gbq
+import polyline
+import requests
+
+from geocoding import reverse_geocode
+from strava_auth import PROJECT_ID, get_secret
+
+# --- CONFIGURATION & CONSTANTS ---
+DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.rwgps_routes')
+
+RWGPS_API_BASE = 'https://ridewithgps.com/api/v1'
+ROUTES_PER_PAGE = 50
+FETCH_MIN_INTERVAL_S = 1.05
+SECRET_NAME = 'rwgps_credentials'
+
+MY_COLS = [
+    'id',
+    'name',
+    'description',
+    'type',
+    'distance',
+    'elevation_gain',
+    'polyline',
+    'coords_json',
+    'start_lat',
+    'start_lng',
+    'city',
+    'state',
+    'country',
+    'created_at',
+    'updated_at',
+    'private',
+    'fetched_at',
+    'source',
+]
+
+TABLE_SCHEMA = [
+    {'name': 'id', 'type': 'STRING'},
+    {'name': 'name', 'type': 'STRING'},
+    {'name': 'description', 'type': 'STRING'},
+    {'name': 'type', 'type': 'STRING'},
+    {'name': 'distance', 'type': 'FLOAT'},
+    {'name': 'elevation_gain', 'type': 'FLOAT'},
+    {'name': 'polyline', 'type': 'STRING'},
+    {'name': 'coords_json', 'type': 'STRING'},
+    {'name': 'start_lat', 'type': 'FLOAT'},
+    {'name': 'start_lng', 'type': 'FLOAT'},
+    {'name': 'city', 'type': 'STRING'},
+    {'name': 'state', 'type': 'STRING'},
+    {'name': 'country', 'type': 'STRING'},
+    {'name': 'created_at', 'type': 'TIMESTAMP'},
+    {'name': 'updated_at', 'type': 'TIMESTAMP'},
+    {'name': 'private', 'type': 'BOOLEAN'},
+    {'name': 'fetched_at', 'type': 'TIMESTAMP'},
+    {'name': 'source', 'type': 'STRING'},
+]
+
+
+def parse_arguments():
+  """Parse command-line arguments."""
+  parser = argparse.ArgumentParser(
+      description='Fetch RideWithGPS routes and load into BigQuery.'
+  )
+  parser.add_argument(
+      '-n',
+      '--num-routes',
+      type=int,
+      default=None,
+      help='Maximum number of routes to fetch (default: all)',
+  )
+  args, _ = parser.parse_known_args()
+  return args
+
+
+def get_credentials():
+  """Load the RideWithGPS API credentials from environment variables or Secret Manager."""
+  api_key = os.environ.get('RWGPS_API_KEY')
+  auth_token = os.environ.get('RWGPS_AUTH_TOKEN') or os.environ.get('RWGPS_API_SECRET')
+  if api_key and auth_token:
+    return {'api_key': api_key, 'auth_token': auth_token}
+
+  creds = get_secret(SECRET_NAME)
+  if not creds.get('api_key') or not creds.get('auth_token'):
+    raise ValueError(
+        f'{SECRET_NAME} secret must contain api_key and auth_token'
+    )
+  return creds
+
+
+def fetch_routes_summary(credentials, num_routes=None):
+  """Paginate through the account's saved routes (metadata only) until exhaustion."""
+  routes = []
+  page = 1
+  auth = (credentials['api_key'], credentials['auth_token'])
+  while True:
+    try:
+      response = requests_get_json(
+          f'{RWGPS_API_BASE}/routes.json',
+          auth=auth,
+          params={'page': page, 'per_page': ROUTES_PER_PAGE},
+      )
+    except Exception as e:
+      print(f'Error fetching RWGPS routes page {page}: {e}')
+      break
+
+    page_data = (
+        response.get('results')
+        or response.get('routes')
+        or []
+    )
+    if not page_data:
+      print(f'Reached end of RWGPS routes at page {page - 1}. Total fetched: {len(routes)}')
+      break
+
+    routes.extend(page_data)
+    print(f'Fetched RWGPS routes page {page} ({len(page_data)} routes). Total so far: {len(routes)}')
+
+    if num_routes and len(routes) >= num_routes:
+      routes = routes[:num_routes]
+      break
+
+    page += 1
+    time.sleep(FETCH_MIN_INTERVAL_S)
+
+  return routes
+
+
+def fetch_route_polyline(credentials, route_id):
+  """Fetch the Google-encoded display polyline for a single route."""
+  auth = (credentials['api_key'], credentials['auth_token'])
+  response = requests_get_json(
+      f'{RWGPS_API_BASE}/routes/{route_id}/polyline.json', auth=auth
+  )
+  if isinstance(response, str):
+    return response
+  if isinstance(response, dict):
+    val = response.get('data') or response.get('polyline')
+    if isinstance(val, str):
+      return val
+    if isinstance(val, dict):
+      sub_val = val.get('data') or val.get('polyline')
+      if isinstance(sub_val, str):
+        return sub_val
+    for v in response.values():
+      if isinstance(v, str) and len(v) > 10:
+        return v
+  return None
+
+
+def requests_get_json(url, auth=None, params=None):
+  """GET a RideWithGPS endpoint and return the parsed JSON body."""
+  response = requests.get(url, auth=auth, params=params, timeout=30)
+  response.raise_for_status()
+  return response.json()
+
+
+def decode_route_points(polyline_str):
+  """Decode a Google-encoded polyline into a list of (lat, lng) tuples."""
+  if not polyline_str or not isinstance(polyline_str, str):
+    return []
+  try:
+    return polyline.decode(polyline_str)
+  except Exception:
+    return []
+
+
+def get_existing_updated_at(table=DESTINATION_TABLE, project_id=PROJECT_ID):
+  """Return {id: updated_at} for rows already landed, {} when unavailable."""
+  try:
+    existing = gbq.read_gbq(
+        f'SELECT id, updated_at FROM {table}', project_id=project_id
+    )
+    return dict(zip(existing['id'].astype(str), existing['updated_at']))
+  except Exception as exc:
+    print(f'Could not read existing rows from {table}: {exc}')
+    return {}
+
+
+def transform_routes(routes_raw, selected_columns):
+  """Transform raw RWGPS route JSON into a DataFrame matching the schema."""
+  fetched_at = pd.Timestamp.now('UTC')
+  data = []
+  for route in routes_raw:
+    polyline_str = route.get('polyline') or None
+    points = decode_route_points(polyline_str)
+    start_lat = points[0][0] if points else None
+    start_lng = points[0][1] if points else None
+    coords_json = (
+        json.dumps([[round(lat, 6), round(lng, 6)] for lat, lng in points])
+        if points
+        else None
+    )
+    city, state, country = reverse_geocode(start_lat, start_lng)
+
+    raw_type = route.get('activity_type') or route.get('type')
+    if isinstance(raw_type, dict):
+      raw_type = raw_type.get('name')
+
+    row = {
+        'id': str(route.get('id')),
+        'name': route.get('name'),
+        'description': route.get('description'),
+        'type': str(raw_type) if raw_type is not None else None,
+        'distance': float(route['distance']) if route.get('distance') is not None else None,
+        'elevation_gain': (
+            float(route['elevation_gain'])
+            if route.get('elevation_gain') is not None
+            else None
+        ),
+        'polyline': polyline_str,
+        'coords_json': coords_json,
+        'start_lat': start_lat,
+        'start_lng': start_lng,
+        'city': city,
+        'state': state,
+        'country': country,
+        'created_at': pd.to_datetime(
+            route.get('created_at'), utc=True, errors='coerce'
+        ),
+        'updated_at': pd.to_datetime(
+            route.get('updated_at'), utc=True, errors='coerce'
+        ),
+        'private': bool(route.get('private', False)),
+        'fetched_at': fetched_at,
+        'source': 'rwgps',
+    }
+    data.append([row[col] for col in selected_columns])
+
+  return pd.DataFrame(data, columns=selected_columns)
+
+
+def load_to_bigquery(
+    df, project_id=PROJECT_ID, table=DESTINATION_TABLE, schema=TABLE_SCHEMA
+):
+  """Append DataFrame records to the target BigQuery table."""
+  print(f'Loading {len(df)} RideWithGPS routes to BigQuery ({table})...')
+  gbq.to_gbq(
+      df,
+      destination_table=table,
+      project_id=project_id,
+      table_schema=schema,
+      if_exists='append',
+  )
+  print(f'Successfully loaded {len(df)} RideWithGPS routes to BigQuery.')
+
+
+def main():
+  args = parse_arguments()
+
+  try:
+    credentials = get_credentials()
+  except Exception as exc:
+    print(f'RideWithGPS credentials unavailable, skipping: {exc}')
+    return
+
+  summaries = fetch_routes_summary(credentials, num_routes=args.num_routes)
+  if not summaries:
+    print('No RideWithGPS routes returned.')
+    return
+
+  existing = get_existing_updated_at()
+  routes_raw = []
+  for summary in summaries:
+    route_id = str(summary.get('id'))
+    if route_id in existing and existing[route_id] == summary.get('updated_at'):
+      continue
+    summary['polyline'] = fetch_route_polyline(credentials, route_id)
+    routes_raw.append(summary)
+    time.sleep(FETCH_MIN_INTERVAL_S)
+
+  if not routes_raw:
+    print('All RideWithGPS routes are already up to date.')
+    return
+
+  df = transform_routes(routes_raw, MY_COLS)
+  load_to_bigquery(df)
+
+
+if __name__ == '__main__':
+  main()

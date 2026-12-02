@@ -53,6 +53,7 @@ with raw_source as (
     moving_time,
     justify_interval((make_interval(second => moving_time)))                           as moving_time_interval,
     photo_count,
+    photos_json,
     kudos_count,
     athlete_count,
     description

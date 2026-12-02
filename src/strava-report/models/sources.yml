@@ -7,3 +7,4 @@ sources:
       - name: all_activities
       - name: new_activities
       - name: new_routes
+      - name: rwgps_routes

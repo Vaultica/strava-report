@@ -127,3 +127,6 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Local Strava OAuth token cache (never commit)
+.strava_token.json
