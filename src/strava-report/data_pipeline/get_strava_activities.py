@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import time
 
 import pandas as pd
 import pandas_gbq as gbq
@@ -93,11 +94,23 @@ def parse_arguments():
       action='store_true',
       help='Replace the destination table instead of appending',
   )
+  parser.add_argument(
+      '--page',
+      type=int,
+      default=None,
+      help='Specific page number to fetch (default: None, uses num_activities)',
+  )
+  parser.add_argument(
+      '--per-page',
+      type=int,
+      default=50,
+      help='Number of activities per page when using --page (default: 50)',
+  )
   return parser.parse_args()
 
 
-def fetch_activities(token, num_activities=30, activity_id=None):
-  """Extract activity data directly from the Strava REST API."""
+def fetch_activities(token, num_activities=None, activity_id=None, page=None, per_page=100):
+  """Extract all historical activity data from the Strava REST API with automatic pagination and rate-limit handling."""
   headers = {'Authorization': f'Bearer {token}'}
 
   if activity_id:
@@ -107,24 +120,50 @@ def fetch_activities(token, num_activities=30, activity_id=None):
     response.raise_for_status()
     return [response.json()]
 
-  print(f'Fetching the last {num_activities} activities...')
-  activities = []
-  page_size = 200
-  pages_needed = math.ceil(num_activities / page_size)
-
-  for page in range(1, pages_needed + 1):
-    remaining = num_activities - len(activities)
-    current_per_page = min(page_size, remaining)
-
+  if page is not None:
+    print(f'Fetching activities page {page} (per_page={per_page})...')
     url = 'https://www.strava.com/api/v3/athlete/activities'
-    params = {'page': page, 'per_page': current_per_page}
+    params = {'page': page, 'per_page': per_page}
     response = requests.get(url, headers=headers, params=params)
     response.raise_for_status()
+    return response.json()
+
+  print('Fetching all historical activities with automatic pagination...')
+  activities = []
+  current_page = 1
+  fetch_per_page = 100
+
+  while True:
+    url = 'https://www.strava.com/api/v3/athlete/activities'
+    params = {'page': current_page, 'per_page': fetch_per_page}
+    
+    try:
+      response = requests.get(url, headers=headers, params=params)
+      if response.status_code == 429:
+        print('Rate limit hit (429). Sleeping for 60 seconds before retrying...')
+        time.sleep(60)
+        continue
+      response.raise_for_status()
+    except Exception as e:
+      print(f'Error fetching page {current_page}: {e}')
+      break
 
     page_data = response.json()
     if not page_data:
+      print(f'Reached end of activities at page {current_page - 1}. Total fetched: {len(activities)}')
       break
+
     activities.extend(page_data)
+    print(f'Fetched page {current_page} ({len(page_data)} activities). Total so far: {len(activities)}')
+    
+    # Optional cap if num_activities specified
+    if num_activities and len(activities) >= num_activities:
+      print(f'Reached requested cap of {num_activities} activities.')
+      activities = activities[:num_activities]
+      break
+
+    current_page += 1
+    time.sleep(1.5)  # Polite sleep between pages to avoid rate limits
 
   return activities
 
@@ -196,7 +235,11 @@ def main():
   args = parse_arguments()
   token = get_valid_token()
   raw_activities = fetch_activities(
-      token, num_activities=args.num_activities, activity_id=args.activity_id
+      token,
+      num_activities=args.num_activities,
+      activity_id=args.activity_id,
+      page=args.page,
+      per_page=args.per_page,
   )
 
   if not raw_activities:
