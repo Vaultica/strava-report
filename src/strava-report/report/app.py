@@ -1,7 +1,9 @@
+import json
 import os
 import re
 from datetime import datetime, timedelta
 from functools import lru_cache
+from xml.sax.saxutils import escape as xml_escape
 
 import requests
 from flask import Flask, render_template_string, request, Response
@@ -803,7 +805,6 @@ def index():
     rows = []
     for row in query_job:
         row_dict = dict(row)
-        print("ROW DICT:", dict(row))
         row_dict["moving_time_formatted"] = format_seconds(row.moving_time)
         row_dict["elapsed_time_formatted"] = format_seconds(row.elapsed_time)
         row_dict["start_date_formatted"] = (
@@ -812,7 +813,6 @@ def index():
         )
         photos = []
         raw_photos = row_dict.get("photos_json")
-        print("DEBUG raw_photos:", repr(raw_photos), "row_dict keys:", list(row_dict.keys()))
         if raw_photos:
             if isinstance(raw_photos, list):
                 photos = raw_photos
@@ -825,7 +825,6 @@ def index():
                     pass
         row_dict["photos"] = photos
         rows.append(row_dict)
-    print("DEBUG final rows[0]['photos']:", rows[0]["photos"] if rows else "no rows")
 
     chart_where = ["1=1"]
     chart_params = []
@@ -873,7 +872,6 @@ def index():
         "datasets": datasets
     }
 
-    print("INDEX ROWS LENGTH:", len(rows), "FIRST ROW PHOTOS:", rows[0]["photos"] if rows else "none")
     return render_template_string(
         HTML_TEMPLATE,
         rows=rows,
@@ -1020,7 +1018,6 @@ def download_route_gpx(route_key):
 
     points = []
     if row.coords_json:
-        import json
         try:
             coords = json.loads(row.coords_json)
             for pt in coords:
@@ -1033,10 +1030,10 @@ def download_route_gpx(route_key):
 
     gpx_lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<gpx version="1.1" creator="strava-report" xmlns="http://www.topografix.com/GPX/1/1">',
-        f'  <metadata><name>{route_name}</name></metadata>',
+        '<gpx version="1.1" creator="stravia" xmlns="http://www.topografix.com/GPX/1/1">',
+        f'  <metadata><name>{xml_escape(route_name)}</name></metadata>',
         '  <trk>',
-        f'    <name>{route_name}</name>',
+        f'    <name>{xml_escape(route_name)}</name>',
         '    <trkseg>'
     ]
     for lat, lon in points:

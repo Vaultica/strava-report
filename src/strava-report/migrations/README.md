@@ -84,3 +84,21 @@ incremental merge.
 QA usage is unchanged: load RWGPS rows with
 `BQ_DESTINATION_TABLE='strava_qa.rwgps_routes' python data_pipeline/get_ridewithgps_routes.py`
 and point the app at `strava_qa.routes_features` via `ROUTES_TABLE`.
+
+
+## 003_activity_photos.sql — activity photos
+
+Run with `bq query --use_legacy_sql=false < migrations/003_activity_photos.sql`
+or paste the sections into the BigQuery console.
+
+Two steps, in order:
+
+1. **QA schema change** — adds `photos_json STRING` to `strava_qa.new_activities`
+   and `strava_qa.activities_features` (idempotent).
+2. **Prod schema change** — same ALTERs on the live tables. Only run after QA
+   testing passes, before the next pipeline execution (which appends
+   `photos_json` to `strava.new_activities`) and before the next `dbt run`
+   (whose incremental insert expects the column on `activities_features`).
+
+Both steps are idempotent; if the column already exists (e.g. it was added
+manually during deployment), the ALTERs are no-ops.
