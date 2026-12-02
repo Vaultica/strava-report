@@ -78,8 +78,8 @@ def parse_arguments():
       '-n',
       '--num-routes',
       type=int,
-      default=100,
-      help='Maximum number of routes to fetch (default: 100)',
+      default=None,
+      help='Maximum number of routes to fetch (default: all)',
   )
   args, _ = parser.parse_known_args()
   return args
@@ -100,28 +100,41 @@ def get_credentials():
   return creds
 
 
-def fetch_routes_summary(credentials, num_routes=100):
-  """Paginate through the account's saved routes (metadata only)."""
+def fetch_routes_summary(credentials, num_routes=None):
+  """Paginate through the account's saved routes (metadata only) until exhaustion."""
   routes = []
   page = 1
   auth = (credentials['api_key'], credentials['auth_token'])
-  while len(routes) < num_routes:
-    remaining = num_routes - len(routes)
-    per_page = min(ROUTES_PER_PAGE, remaining)
-    response = requests_get_json(
-        f'{RWGPS_API_BASE}/routes.json',
-        auth=auth,
-        params={'page': page, 'per_page': per_page},
-    )
+  while True:
+    try:
+      response = requests_get_json(
+          f'{RWGPS_API_BASE}/routes.json',
+          auth=auth,
+          params={'page': page, 'per_page': ROUTES_PER_PAGE},
+      )
+    except Exception as e:
+      print(f'Error fetching RWGPS routes page {page}: {e}')
+      break
+
     page_data = (
         response.get('results')
         or response.get('routes')
         or []
     )
     if not page_data:
+      print(f'Reached end of RWGPS routes at page {page - 1}. Total fetched: {len(routes)}')
       break
+
     routes.extend(page_data)
+    print(f'Fetched RWGPS routes page {page} ({len(page_data)} routes). Total so far: {len(routes)}')
+
+    if num_routes and len(routes) >= num_routes:
+      routes = routes[:num_routes]
+      break
+
     page += 1
+    time.sleep(FETCH_MIN_INTERVAL_S)
+
   return routes
 
 
