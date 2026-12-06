@@ -19,6 +19,13 @@ ROUTES_TABLE = os.environ.get(
     "ROUTES_TABLE", "secret-compass-181513.strava.routes_features"
 )
 
+SURFACE_CLASS_LABELS = {
+    "paved": "Paved",
+    "mostly_paved": "Mostly paved",
+    "mixed": "Mixed surfaces",
+    "mostly_unpaved": "Mostly unpaved",
+}
+
 NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 NOMINATIM_HEADERS = {"User-Agent": "strava-report/1.0"}
 
@@ -410,7 +417,7 @@ ROUTES_TEMPLATE = """
         </div>
 
         <!-- Search Form -->
-        <form method="GET" action="/routes" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+        <form method="GET" action="/routes" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
             <div class="lg:col-span-2">
                 <label class="block text-xs font-medium text-gray-400 mb-1">Search</label>
                 <input type="text" name="q" value="{{ selected_q }}" placeholder="Route name, keyword, or place (e.g. Box Hill)..."
@@ -422,6 +429,15 @@ ROUTES_TEMPLATE = """
                     <option value="" {% if not selected_source %}selected{% endif %}>All sources</option>
                     <option value="strava" {% if selected_source == 'strava' %}selected{% endif %}>Strava</option>
                     <option value="rwgps" {% if selected_source == 'rwgps' %}selected{% endif %}>RideWithGPS</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Surface</label>
+                <select name="surface" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                    <option value="" {% if not selected_surface %}selected{% endif %}>Any surface</option>
+                    <option value="gravel" {% if selected_surface == 'gravel' %}selected{% endif %}>Gravel (30%+ unpaved)</option>
+                    <option value="unpaved" {% if selected_surface == 'unpaved' %}selected{% endif %}>Mostly unpaved (70%+)</option>
+                    <option value="paved" {% if selected_surface == 'paved' %}selected{% endif %}>Paved</option>
                 </select>
             </div>
             <div>
@@ -477,6 +493,9 @@ ROUTES_TEMPLATE = """
                         </div>
                         <p class="text-xs text-gray-400 mb-3 flex items-center gap-2">
                             <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded {% if row.source == 'rwgps' %}bg-sky-500/20 text-sky-300 border border-sky-500/40{% else %}bg-orange-500/20 text-orange-300 border border-orange-500/40{% endif %}">{{ row.source_label }}</span>
+                            {% if row.surface_label %}
+                            <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded {% if row.is_gravel %}bg-amber-500/20 text-amber-300 border border-amber-500/40{% else %}bg-gray-500/20 text-gray-300 border border-gray-500/40{% endif %}">{{ row.surface_label }}</span>
+                            {% endif %}
                             {{ row.type_label }}{% if row.location_label %} · {{ row.location_label }}{% endif %}
                         </p>
                         <div class="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 text-sm">
@@ -488,6 +507,12 @@ ROUTES_TEMPLATE = """
                                 <p class="text-xs uppercase tracking-wider text-gray-500">Elevation</p>
                                 <p class="font-mono text-gray-100 mt-0.5">{{ row.elevation_gain | int }} m</p>
                             </div>
+                            {% if row.unpaved_pct is not none %}
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Unpaved</p>
+                                <p class="font-mono {% if row.is_gravel %}text-amber-400{% else %}text-gray-100{% endif %} mt-0.5">{{ row.unpaved_pct | int }}%</p>
+                            </div>
+                            {% endif %}
                             <div>
                                 <p class="text-xs uppercase tracking-wider text-gray-500">Private</p>
                                 <p class="text-gray-100 mt-0.5">{{ 'Yes' if row.private else 'No' }}</p>
@@ -527,11 +552,11 @@ ROUTES_TEMPLATE = """
                 <span>Showing page {{ page }} of {{ total_pages }} ({{ total_routes }} routes)</span>
                 <div class="flex gap-2">
                     {% if page > 1 %}
-                    <a href="?q={{ selected_q }}&source={{ selected_source }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page - 1 }}"
+                    <a href="?q={{ selected_q }}&source={{ selected_source }}&surface={{ selected_surface }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page - 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Previous</a>
                     {% endif %}
                     {% if page < total_pages %}
-                    <a href="?q={{ selected_q }}&source={{ selected_source }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page + 1 }}"
+                    <a href="?q={{ selected_q }}&source={{ selected_source }}&surface={{ selected_surface }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page + 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Next</a>
                     {% endif %}
                 </div>
@@ -898,6 +923,9 @@ def routes():
     selected_source = request.args.get("source", "")
     if selected_source not in ("", "strava", "rwgps"):
         selected_source = ""
+    selected_surface = request.args.get("surface", "")
+    if selected_surface not in ("", "paved", "gravel", "unpaved"):
+        selected_surface = ""
     page = int(request.args.get("page", 1))
     page_size = 20
     offset = (page - 1) * page_size
@@ -908,6 +936,19 @@ def routes():
     if selected_source:
         where_clauses.append("source = @source")
         query_params.append(bigquery.ScalarQueryParameter("source", "STRING", selected_source))
+
+    if selected_surface == "paved":
+        where_clauses.append("surface_class IN ('paved', 'mostly_paved')")
+    elif selected_surface == "gravel":
+        where_clauses.append(
+            "(COALESCE(unpaved_pct, 0) >= @gravel_pct OR surface_class IN ('mixed', 'mostly_unpaved'))"
+        )
+        query_params.append(bigquery.ScalarQueryParameter("gravel_pct", "FLOAT64", 30.0))
+    elif selected_surface == "unpaved":
+        where_clauses.append(
+            "(COALESCE(unpaved_pct, 0) >= @unpaved_pct OR surface_class = 'mostly_unpaved')"
+        )
+        query_params.append(bigquery.ScalarQueryParameter("unpaved_pct", "FLOAT64", 70.0))
 
     if selected_min_dist and float(selected_min_dist) > 0:
         where_clauses.append("distance_km >= @min_dist")
@@ -958,7 +999,7 @@ def routes():
         SELECT
             route_key, id, name, description, type, distance_km, elevation_gain,
             polyline, city, state, country, private, created_at,
-            source, type_label, external_url{distance_select}
+            source, type_label, external_url, surface_class, unpaved_pct{distance_select}
         FROM `{ROUTES_TABLE}`
         WHERE {where_sql}
         ORDER BY {order_sql}
@@ -981,6 +1022,11 @@ def routes():
         row_dict["created_at_formatted"] = (
             row.created_at.strftime("%b %Y") if row.created_at else ""
         )
+        row_dict["surface_label"] = SURFACE_CLASS_LABELS.get(row.surface_class)
+        row_dict["is_gravel"] = (
+            (row.unpaved_pct is not None and row.unpaved_pct >= 30)
+            or row.surface_class in ("mixed", "mostly_unpaved")
+        )
         row_dict["distance_from_search_km"] = (
             row.distance_m / 1000 if geo and row.distance_m is not None else None
         )
@@ -995,6 +1041,7 @@ def routes():
         selected_min_dist=selected_min_dist,
         selected_min_elevation=selected_min_elevation,
         selected_source=selected_source,
+        selected_surface=selected_surface,
         geo_name=geo[2] if geo else None,
         page=page,
         total_pages=total_pages,

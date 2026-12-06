@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""OSM-based surface enrichment for route geometries.
+
+Estimates the share of a route that runs on unpaved (non-tarmac) surfaces by
+matching a decoded route polyline against OpenStreetMap highway ways carrying a
+`surface` tag, fetched from the Overpass API. Used at ingest time by the route
+pipelines; every failure mode degrades to (None, None) so a route load never
+blocks on OSM availability.
+"""
+
+import math
+import os
+import time
+
+import requests
+
+OVERPASS_URLS = [
+    url.strip()
+    for url in os.environ.get(
+        'OVERPASS_URL',
+        'https://overpass-api.de/api/interpreter,'
+        'https://overpass.kumi.systems/api/interpreter,'
+        'https://overpass.private.coffee/api/interpreter',
+    ).split(',')
+    if url.strip()
+]
+OVERPASS_MIN_INTERVAL_S = 1.1
+OVERPASS_TIMEOUT_S = 60
+OVERPASS_RETRIES = 3
+OVERPASS_RETRY_BACKOFF_S = 5
+
+MATCH_TOLERANCE_M = 25
+MAX_SAMPLE_POINTS = 200
+MIN_ATTRIBUTED_SHARE = 0.4
+
+GRAVEL_PCT_THRESHOLD = 30
+UNPAVED_PCT_THRESHOLD = 70
+
+# Surfaces OSM tags as hard, rideable tarmac; every other tagged surface
+# (gravel, dirt, ground, compacted, grass, ...) counts as unpaved.
+_PAVED_SURFACES = frozenset({
+    'paved',
+    'asphalt',
+    'chipseal',
+    'concrete',
+    'concrete:lanes',
+    'concrete:plates',
+    'paving_stones',
+    'sett',
+    'cobblestone',
+    'unhewn_cobblestone',
+    'metal',
+    'wood',
+})
+
+_CELL_DEG = 0.002
+_last_overpass_ts = 0.0
+
+
+def surface_kind(value):
+  """Classify an OSM surface tag as 'paved', 'unpaved', or None (unknown)."""
+  if not value:
+    return None
+  normalized = value.strip().lower()
+  if not normalized or normalized == 'unknown':
+    return None
+  if normalized in _PAVED_SURFACES:
+    return 'paved'
+  return 'unpaved'
+
+
+def surface_class_from_pct(unpaved_pct):
+  """Map an unpaved percentage onto the unified surface vocabulary."""
+  if unpaved_pct is None:
+    return None
+  if unpaved_pct >= UNPAVED_PCT_THRESHOLD:
+    return 'mostly_unpaved'
+  if unpaved_pct >= GRAVEL_PCT_THRESHOLD:
+    return 'mixed'
+  return 'paved'
+
+
+def haversine_m(p1, p2):
+  """Great-circle distance in metres between two (lat, lng) tuples."""
+  lat1, lng1 = p1
+  lat2, lng2 = p2
+  rlat1 = math.radians(lat1)
+  rlat2 = math.radians(lat2)
+  dlat = math.radians(lat2 - lat1)
+  dlng = math.radians(lng2 - lng1)
+  a = (
+      math.sin(dlat / 2) ** 2
+      + math.cos(rlat1) * math.cos(rlat2) * math.sin(dlng / 2) ** 2
+  )
+  return 6371000 * 2 * math.asin(math.sqrt(a))
+
+
+def _downsample(points, max_points=MAX_SAMPLE_POINTS):
+  if len(points) <= max_points:
+    return list(points)
+  step = (len(points) - 1) / (max_points - 1)
+  return [points[round(i * step)] for i in range(max_points)]
+
+
+def _bbox(points, pad_deg=0.001):
+  lats = [p[0] for p in points]
+  lngs = [p[1] for p in points]
+  return (
+      min(lats) - pad_deg,
+      min(lngs) - pad_deg,
+      max(lats) + pad_deg,
+      max(lngs) + pad_deg,
+  )
+
+
+def _retry_delay(response, attempt):
+  retry_after = response.headers.get('Retry-After')
+  try:
+    return max(1, int(retry_after))
+  except (TypeError, ValueError):
+    return OVERPASS_RETRY_BACKOFF_S * (attempt + 1)
+
+
+def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
+  """Fetch highway ways with a surface tag inside a (s, w, n, e) bbox."""
+  global _last_overpass_ts
+  south, west, north, east = bbox
+  query = (
+      '[out:json][timeout:%d];'
+      'way(%f,%f,%f,%f)[highway][surface];'
+      'out geom;'
+  ) % (timeout, south, west, north, east)
+
+  for attempt in range(OVERPASS_RETRIES):
+    elapsed = time.time() - _last_overpass_ts
+    if elapsed < OVERPASS_MIN_INTERVAL_S:
+      time.sleep(OVERPASS_MIN_INTERVAL_S - elapsed)
+
+    url = OVERPASS_URLS[attempt % len(OVERPASS_URLS)]
+    response = requests.get(
+        url, params={'data': query}, timeout=timeout + 10
+    )
+    _last_overpass_ts = time.time()
+
+    retryable = (
+        response.status_code == 429 or 500 <= response.status_code < 600
+    )
+    if retryable and attempt < OVERPASS_RETRIES - 1:
+      delay = _retry_delay(response, attempt)
+      print(f'Overpass returned {response.status_code}, retrying in {delay}s')
+      time.sleep(delay)
+      continue
+
+    response.raise_for_status()
+    return response.json().get('elements', [])
+
+  response.raise_for_status()
+
+
+def _parse_ways(elements):
+  """Extract (surface, [(lat, lng), ...]) tuples from an Overpass response."""
+  ways = []
+  for element in elements:
+    if element.get('type') != 'way':
+      continue
+    surface = (element.get('tags') or {}).get('surface')
+    geometry = [
+        (pt['lat'], pt['lon'])
+        for pt in (element.get('geometry') or [])
+        if pt.get('lat') is not None and pt.get('lon') is not None
+    ]
+    if surface and len(geometry) >= 2:
+      ways.append((surface, geometry))
+  return ways
+
+
+def _build_vertex_grid(ways):
+  """Index way vertices into ~200 m grid cells for fast nearest-way lookup."""
+  grid = {}
+  for way_idx, (_, geometry) in enumerate(ways):
+    for lat, lng in geometry:
+      cell = (int(lat / _CELL_DEG), int(lng / _CELL_DEG))
+      grid.setdefault(cell, []).append((way_idx, lat, lng))
+  return grid
+
+
+def _nearest_way_index(lat, lng, grid, tolerance_m):
+  """Return the index of the way with the closest vertex within tolerance."""
+  best_idx = None
+  best_dist = tolerance_m
+  cell_lat = int(lat / _CELL_DEG)
+  cell_lng = int(lng / _CELL_DEG)
+  for dlat in (-1, 0, 1):
+    for dlng in (-1, 0, 1):
+      for way_idx, vlat, vlng in grid.get((cell_lat + dlat, cell_lng + dlng), ()):
+        dist = haversine_m((lat, lng), (vlat, vlng))
+        if dist <= best_dist:
+          best_dist = dist
+          best_idx = way_idx
+  return best_idx
+
+
+def enrich_route_surface(points):
+  """Estimate (surface_class, unpaved_pct) for a decoded route polyline.
+
+  Returns (None, None) when the route has too little geometry, OSM coverage
+  around it is too sparse, or the Overpass request fails.
+  """
+  if not points or len(points) < 2:
+    return None, None
+  try:
+    sample = _downsample(points)
+    ways = _parse_ways(_query_overpass(_bbox(sample)))
+    if not ways:
+      return None, None
+
+    grid = _build_vertex_grid(ways)
+    attributed = 0
+    unpaved = 0
+    for lat, lng in sample:
+      way_idx = _nearest_way_index(lat, lng, grid, MATCH_TOLERANCE_M)
+      if way_idx is None:
+        continue
+      attributed += 1
+      if surface_kind(ways[way_idx][0]) == 'unpaved':
+        unpaved += 1
+
+    if attributed < len(sample) * MIN_ATTRIBUTED_SHARE:
+      return None, None
+
+    unpaved_pct = round(100 * unpaved / attributed, 1)
+    return surface_class_from_pct(unpaved_pct), unpaved_pct
+  except (requests.RequestException, ValueError):
+    return None, None

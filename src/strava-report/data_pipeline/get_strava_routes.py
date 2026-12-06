@@ -11,6 +11,7 @@ import requests
 
 from geocoding import reverse_geocode
 from strava_auth import PROJECT_ID, get_valid_token
+from surface_enrichment import enrich_route_surface
 
 # --- CONFIGURATION & CONSTANTS ---
 DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.new_routes')
@@ -23,6 +24,9 @@ MY_COLS = [
     'name',
     'description',
     'type',
+    'sub_type',
+    'surface',
+    'unpaved_pct',
     'distance',
     'elevation_gain',
     'polyline',
@@ -44,6 +48,9 @@ TABLE_SCHEMA = [
     {'name': 'name', 'type': 'STRING'},
     {'name': 'description', 'type': 'STRING'},
     {'name': 'type', 'type': 'INTEGER'},
+    {'name': 'sub_type', 'type': 'INTEGER'},
+    {'name': 'surface', 'type': 'STRING'},
+    {'name': 'unpaved_pct', 'type': 'FLOAT'},
     {'name': 'distance', 'type': 'FLOAT'},
     {'name': 'elevation_gain', 'type': 'FLOAT'},
     {'name': 'polyline', 'type': 'STRING'},
@@ -134,12 +141,16 @@ def transform_routes(routes_raw, selected_columns):
         else None
     )
     city, state, country = reverse_geocode(start_lat, start_lng)
+    surface, unpaved_pct = enrich_route_surface(points)
 
     row = {
         'id': route.get('id'),
         'name': route.get('name'),
         'description': route.get('description'),
         'type': route.get('type'),
+        'sub_type': route.get('sub_type'),
+        'surface': surface,
+        'unpaved_pct': unpaved_pct,
         'distance': route.get('distance'),
         'elevation_gain': route.get('elevation_gain'),
         'polyline': polyline_str,

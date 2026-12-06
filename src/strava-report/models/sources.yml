@@ -8,3 +8,9 @@ sources:
       - name: new_activities
       - name: new_routes
       - name: rwgps_routes
+
+  - name: osm
+    database: bigquery-public-data
+    schema: geo_openstreetmap
+    tables:
+      - name: planet_features_lines

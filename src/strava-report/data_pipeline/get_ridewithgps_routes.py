@@ -26,11 +26,22 @@ ROUTES_PER_PAGE = 50
 FETCH_MIN_INTERVAL_S = 1.05
 SECRET_NAME = 'rwgps_credentials'
 
+# Normalise RWGPS surface labels onto the unified vocabulary used by dbt and
+# the dashboard: paved / mostly_paved / mixed / mostly_unpaved (unknown -> None).
+RWGPS_SURFACE_CLASS_MAP = {
+    'paved': 'paved',
+    'mostly_paved': 'mostly_paved',
+    'mixed_surfaces': 'mixed',
+    'mostly_unpaved': 'mostly_unpaved',
+}
+
 MY_COLS = [
     'id',
     'name',
     'description',
     'type',
+    'surface',
+    'unpaved_pct',
     'distance',
     'elevation_gain',
     'polyline',
@@ -52,6 +63,8 @@ TABLE_SCHEMA = [
     {'name': 'name', 'type': 'STRING'},
     {'name': 'description', 'type': 'STRING'},
     {'name': 'type', 'type': 'STRING'},
+    {'name': 'surface', 'type': 'STRING'},
+    {'name': 'unpaved_pct', 'type': 'FLOAT'},
     {'name': 'distance', 'type': 'FLOAT'},
     {'name': 'elevation_gain', 'type': 'FLOAT'},
     {'name': 'polyline', 'type': 'STRING'},
@@ -138,6 +151,25 @@ def fetch_routes_summary(credentials, num_routes=None):
   return routes
 
 
+def fetch_route_detail(credentials, route_id):
+  """Fetch the detailed route record.
+
+  The routes.json collection response omits surface metadata; `surface` and
+  `unpaved_pct` are only served by the per-route detail endpoint.
+  """
+  auth = (credentials['api_key'], credentials['auth_token'])
+  try:
+    response = requests_get_json(
+        f'{RWGPS_API_BASE}/routes/{route_id}.json', auth=auth
+    )
+  except Exception as exc:
+    print(f'Error fetching RWGPS route detail {route_id}: {exc}')
+    return {}
+  if isinstance(response, dict):
+    return response.get('route') or response
+  return {}
+
+
 def fetch_route_polyline(credentials, route_id):
   """Fetch the Google-encoded display polyline for a single route."""
   auth = (credentials['api_key'], credentials['auth_token'])
@@ -209,11 +241,19 @@ def transform_routes(routes_raw, selected_columns):
     if isinstance(raw_type, dict):
       raw_type = raw_type.get('name')
 
+    unpaved_pct = route.get('unpaved_pct')
+    if unpaved_pct is not None and float(unpaved_pct) < 0:
+      unpaved_pct = None
+
     row = {
         'id': str(route.get('id')),
         'name': route.get('name'),
         'description': route.get('description'),
         'type': str(raw_type) if raw_type is not None else None,
+        'surface': RWGPS_SURFACE_CLASS_MAP.get(route.get('surface')),
+        'unpaved_pct': (
+            float(unpaved_pct) if unpaved_pct is not None else None
+        ),
         'distance': float(route['distance']) if route.get('distance') is not None else None,
         'elevation_gain': (
             float(route['elevation_gain'])
@@ -278,6 +318,10 @@ def main():
     if route_id in existing and existing[route_id] == summary.get('updated_at'):
       continue
     summary['polyline'] = fetch_route_polyline(credentials, route_id)
+    detail = fetch_route_detail(credentials, route_id)
+    for field in ('surface', 'unpaved_pct'):
+      if summary.get(field) is None and detail.get(field) is not None:
+        summary[field] = detail[field]
     routes_raw.append(summary)
     time.sleep(FETCH_MIN_INTERVAL_S)
 

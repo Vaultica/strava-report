@@ -13,6 +13,10 @@ with strava_raw as (
     name,
     description,
     cast(type as string)                  as type,
+    sub_type,
+    surface,
+    case when cast(unpaved_pct as float64) >= 0
+      then cast(unpaved_pct as float64) end as source_unpaved_pct,
     round(distance/1000, 1)               as distance_km,
     round(elevation_gain, 0)              as elevation_gain,
     polyline,
@@ -39,6 +43,10 @@ with strava_raw as (
     name,
     description,
     type,
+    cast(null as int64)      as sub_type,
+    surface,
+    case when cast(unpaved_pct as float64) >= 0
+      then cast(unpaved_pct as float64) end as source_unpaved_pct,
     round(distance/1000, 1)  as distance_km,
     round(elevation_gain, 0) as elevation_gain,
     polyline,
@@ -95,30 +103,67 @@ with strava_raw as (
   from source_data
 )
 
-, geographies as (
+{% if var('enable_osm_surface', false) %}
+, osm_surfaced as (
+  select
+    enriched.*,
+    osm.unpaved_pct as osm_unpaved_pct,
+    osm.tagged_pct  as osm_tagged_pct
+  from enriched
+  left join {{ ref('routes_surface') }} osm
+    on osm.route_key = enriched.route_key
+)
+{% else %}
+, osm_surfaced as (
+  select
+    *,
+    cast(null as float64) as osm_unpaved_pct,
+    cast(null as float64) as osm_tagged_pct
+  from enriched
+)
+{% endif %}
+
+-- Unified surface measure. Priority: source-provided surface (RideWithGPS
+-- native data or Overpass-derived values landed by the pipelines), then the
+-- OSM enrichment model (when enabled), then the athlete-declared Strava
+-- sub_type (2 mtb, 3 gravel, 4 trail -> mostly_unpaved, 1 road -> paved),
+-- else unknown. sub_type 5 ("mixed surface") is athlete-declared and proved
+-- unreliable on real data, so it is ignored rather than trusted as gravel.
+, surfaced as (
   select
     *,
     case
-      when coords_json is not null
-        and array_length(json_extract_array(coords_json)) >= 2
-      then st_geogfromtext(concat(
-        'LINESTRING(',
-        (
-          select string_agg(
-            concat(
-              format('%.6f', cast(json_value(point, '$[1]') as float64)),
-              ' ',
-              format('%.6f', cast(json_value(point, '$[0]') as float64))
-            ),
-            ', ' order by point_offset
-          )
-          from unnest(json_extract_array(coords_json)) as point with offset as point_offset
-        ),
-        ')'
-      ))
+      when surface is not null then surface
+      when osm_unpaved_pct is not null and osm_tagged_pct >= {{ var('osm_min_tagged_pct', 50) }} then
+        case
+          when osm_unpaved_pct >= {{ var('osm_unpaved_pct_threshold', 70) }} then 'mostly_unpaved'
+          when osm_unpaved_pct >= {{ var('osm_gravel_pct_threshold', 30) }} then 'mixed'
+          else 'paved'
+        end
+      when cast(sub_type as int64) in (2, 3, 4) then 'mostly_unpaved'
+      when cast(sub_type as int64) = 1 then 'paved'
+      else 'unknown'
+    end as surface_class,
+    coalesce(
+      source_unpaved_pct,
+      case
+        when osm_tagged_pct >= {{ var('osm_min_tagged_pct', 50) }} then osm_unpaved_pct
+      end
+    ) as unpaved_pct,
+    case
+      when surface is not null then 'source'
+      when osm_unpaved_pct is not null and osm_tagged_pct >= {{ var('osm_min_tagged_pct', 50) }} then 'osm'
+      when cast(sub_type as int64) in (1, 2, 3, 4) then 'strava'
       else null
-    end as route_geog
-  from enriched
+    end as surface_source
+  from osm_surfaced
+)
+
+, geographies as (
+  select
+    *,
+    {{ route_geog_from_coords('coords_json') }} as route_geog
+  from surfaced
 )
 
 select * from geographies
