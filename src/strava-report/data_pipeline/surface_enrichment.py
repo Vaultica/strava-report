@@ -19,6 +19,8 @@ OVERPASS_URL = os.environ.get(
 )
 OVERPASS_MIN_INTERVAL_S = 1.1
 OVERPASS_TIMEOUT_S = 60
+OVERPASS_RETRIES = 3
+OVERPASS_RETRY_BACKOFF_S = 5
 
 MATCH_TOLERANCE_M = 25
 MAX_SAMPLE_POINTS = 200
@@ -104,6 +106,14 @@ def _bbox(points, pad_deg=0.001):
   )
 
 
+def _retry_delay(response, attempt):
+  retry_after = response.headers.get('Retry-After')
+  try:
+    return max(1, int(retry_after))
+  except (TypeError, ValueError):
+    return OVERPASS_RETRY_BACKOFF_S * (attempt + 1)
+
+
 def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
   """Fetch highway ways with a surface tag inside a (s, w, n, e) bbox."""
   global _last_overpass_ts
@@ -114,16 +124,29 @@ def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
       'out geom;'
   ) % (timeout, south, west, north, east)
 
-  elapsed = time.time() - _last_overpass_ts
-  if elapsed < OVERPASS_MIN_INTERVAL_S:
-    time.sleep(OVERPASS_MIN_INTERVAL_S - elapsed)
+  for attempt in range(OVERPASS_RETRIES):
+    elapsed = time.time() - _last_overpass_ts
+    if elapsed < OVERPASS_MIN_INTERVAL_S:
+      time.sleep(OVERPASS_MIN_INTERVAL_S - elapsed)
 
-  response = requests.get(
-      OVERPASS_URL, params={'data': query}, timeout=timeout + 10
-  )
-  _last_overpass_ts = time.time()
+    response = requests.get(
+        OVERPASS_URL, params={'data': query}, timeout=timeout + 10
+    )
+    _last_overpass_ts = time.time()
+
+    retryable = (
+        response.status_code == 429 or 500 <= response.status_code < 600
+    )
+    if retryable and attempt < OVERPASS_RETRIES - 1:
+      delay = _retry_delay(response, attempt)
+      print(f'Overpass returned {response.status_code}, retrying in {delay}s')
+      time.sleep(delay)
+      continue
+
+    response.raise_for_status()
+    return response.json().get('elements', [])
+
   response.raise_for_status()
-  return response.json().get('elements', [])
 
 
 def _parse_ways(elements):

@@ -179,6 +179,8 @@ class TestEnrichRouteSurface(unittest.TestCase):
   @patch('surface_enrichment.requests.get')
   def test_query_overpass_builds_bbox_query(self, mock_requests_get):
     mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.headers = {}
     mock_resp.json.return_value = {'elements': []}
     mock_requests_get.return_value = mock_resp
 
@@ -196,6 +198,58 @@ class TestEnrichRouteSurface(unittest.TestCase):
     mock_requests_get.side_effect = requests.RequestException('boom')
     with self.assertRaises(requests.RequestException):
       app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+  @patch('surface_enrichment.time.sleep')
+  @patch('surface_enrichment.requests.get')
+  def test_query_overpass_retries_on_429(self, mock_requests_get, mock_sleep):
+    throttled = MagicMock()
+    throttled.status_code = 429
+    throttled.headers = {}
+    throttled.raise_for_status.side_effect = requests.HTTPError('429')
+    ok = MagicMock()
+    ok.status_code = 200
+    ok.headers = {}
+    ok.json.return_value = {'elements': [{'type': 'way'}]}
+    mock_requests_get.side_effect = [throttled, ok]
+    app._last_overpass_ts = 0.0
+
+    elements = app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+    self.assertEqual(elements, [{'type': 'way'}])
+    self.assertEqual(mock_requests_get.call_count, 2)
+    mock_sleep.assert_called()
+
+  @patch('surface_enrichment.time.sleep')
+  @patch('surface_enrichment.requests.get')
+  def test_query_overpass_gives_up_after_retries(self, mock_requests_get, mock_sleep):
+    throttled = MagicMock()
+    throttled.status_code = 429
+    throttled.headers = {}
+    throttled.raise_for_status.side_effect = requests.HTTPError('429')
+    mock_requests_get.side_effect = [throttled] * app.OVERPASS_RETRIES
+    app._last_overpass_ts = 0.0
+
+    with self.assertRaises(requests.HTTPError):
+      app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+    self.assertEqual(mock_requests_get.call_count, app.OVERPASS_RETRIES)
+
+  @patch('surface_enrichment.time.sleep')
+  @patch('surface_enrichment.requests.get')
+  def test_query_overpass_honours_retry_after_header(self, mock_requests_get, mock_sleep):
+    throttled = MagicMock()
+    throttled.status_code = 429
+    throttled.headers = {'Retry-After': '30'}
+    ok = MagicMock()
+    ok.status_code = 200
+    ok.headers = {}
+    ok.json.return_value = {'elements': []}
+    mock_requests_get.side_effect = [throttled, ok]
+    app._last_overpass_ts = 0.0
+
+    app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+    mock_sleep.assert_any_call(30)
 
 
 if __name__ == '__main__':
