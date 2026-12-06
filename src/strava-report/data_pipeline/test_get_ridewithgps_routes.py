@@ -180,6 +180,38 @@ class TestTransformRoutes(unittest.TestCase):
     self.assertTrue(pd.isna(df.iloc[1]["type"]))
 
 
+class TestFetchRouteDetail(unittest.TestCase):
+
+  @patch("get_ridewithgps_routes.requests_get_json")
+  def test_unwraps_route_object(self, mock_get_json):
+    mock_get_json.return_value = {
+        "route": {"id": 456, "surface": "mixed_surfaces", "unpaved_pct": 42}
+    }
+
+    detail = app.fetch_route_detail(
+        {"api_key": "k", "auth_token": "t"}, "456"
+    )
+
+    self.assertEqual(detail["surface"], "mixed_surfaces")
+    self.assertEqual(detail["unpaved_pct"], 42)
+
+  @patch("get_ridewithgps_routes.requests_get_json")
+  def test_failure_degrades_to_empty(self, mock_get_json):
+    mock_get_json.side_effect = Exception("boom")
+
+    self.assertEqual(
+        app.fetch_route_detail({"api_key": "k", "auth_token": "t"}, "456"), {}
+    )
+
+  @patch("get_ridewithgps_routes.requests_get_json")
+  def test_non_dict_response_degrades(self, mock_get_json):
+    mock_get_json.return_value = ["unexpected"]
+
+    self.assertEqual(
+        app.fetch_route_detail({"api_key": "k", "auth_token": "t"}, "456"), {}
+    )
+
+
 class TestExistingRoutes(unittest.TestCase):
 
   @patch("get_ridewithgps_routes.gbq.read_gbq")
@@ -212,6 +244,7 @@ class TestMainFlow(unittest.TestCase):
   @patch("get_ridewithgps_routes.time.sleep")
   @patch("get_ridewithgps_routes.load_to_bigquery")
   @patch("get_ridewithgps_routes.transform_routes")
+  @patch("get_ridewithgps_routes.fetch_route_detail")
   @patch("get_ridewithgps_routes.fetch_route_polyline")
   @patch("get_ridewithgps_routes.get_existing_updated_at")
   @patch("get_ridewithgps_routes.fetch_routes_summary")
@@ -224,6 +257,7 @@ class TestMainFlow(unittest.TestCase):
       mock_summary,
       mock_existing,
       mock_polyline,
+      mock_detail,
       mock_transform,
       mock_load,
       mock_sleep,
@@ -233,18 +267,21 @@ class TestMainFlow(unittest.TestCase):
     mock_summary.return_value = [{"id": 1, "updated_at": "2024-01-01"}]
     mock_existing.return_value = {}
     mock_polyline.return_value = "_p~iF~ps|U"
+    mock_detail.return_value = {}
     mock_df = MagicMock()
     mock_transform.return_value = mock_df
 
     app.main()
 
     mock_polyline.assert_called_once()
+    mock_detail.assert_called_once()
     mock_transform.assert_called_once()
     mock_load.assert_called_once_with(mock_df)
 
   @patch("get_ridewithgps_routes.time.sleep")
   @patch("get_ridewithgps_routes.load_to_bigquery")
   @patch("get_ridewithgps_routes.transform_routes")
+  @patch("get_ridewithgps_routes.fetch_route_detail")
   @patch("get_ridewithgps_routes.fetch_route_polyline")
   @patch("get_ridewithgps_routes.get_existing_updated_at")
   @patch("get_ridewithgps_routes.fetch_routes_summary")
@@ -257,6 +294,7 @@ class TestMainFlow(unittest.TestCase):
       mock_summary,
       mock_existing,
       mock_polyline,
+      mock_detail,
       mock_transform,
       mock_load,
       mock_sleep,
@@ -269,6 +307,7 @@ class TestMainFlow(unittest.TestCase):
     ]
     mock_existing.return_value = {"1": "2024-01-01"}
     mock_polyline.return_value = "_p~iF~ps|U"
+    mock_detail.return_value = {}
 
     app.main()
 
@@ -277,6 +316,40 @@ class TestMainFlow(unittest.TestCase):
     mock_load.assert_called_once()
     fetched_id = mock_polyline.call_args.args[1]
     self.assertEqual(fetched_id, "2")
+
+  @patch("get_ridewithgps_routes.time.sleep")
+  @patch("get_ridewithgps_routes.load_to_bigquery")
+  @patch("get_ridewithgps_routes.transform_routes")
+  @patch("get_ridewithgps_routes.fetch_route_detail")
+  @patch("get_ridewithgps_routes.fetch_route_polyline")
+  @patch("get_ridewithgps_routes.get_existing_updated_at")
+  @patch("get_ridewithgps_routes.fetch_routes_summary")
+  @patch("get_ridewithgps_routes.get_secret")
+  @patch("get_ridewithgps_routes.parse_arguments")
+  def test_main_merges_surface_fields_from_detail(
+      self,
+      mock_parse,
+      mock_secret,
+      mock_summary,
+      mock_existing,
+      mock_polyline,
+      mock_detail,
+      mock_transform,
+      mock_load,
+      mock_sleep,
+  ):
+    mock_parse.return_value = MagicMock(num_routes=100)
+    mock_secret.return_value = {"api_key": "k", "auth_token": "t"}
+    mock_summary.return_value = [{"id": 1, "updated_at": "2024-01-01"}]
+    mock_existing.return_value = {}
+    mock_polyline.return_value = "_p~iF~ps|U"
+    mock_detail.return_value = {"surface": "mostly_unpaved", "unpaved_pct": 71}
+
+    app.main()
+
+    transformed_arg = mock_transform.call_args.args[0][0]
+    self.assertEqual(transformed_arg["surface"], "mostly_unpaved")
+    self.assertEqual(transformed_arg["unpaved_pct"], 71)
 
 
 if __name__ == "__main__":

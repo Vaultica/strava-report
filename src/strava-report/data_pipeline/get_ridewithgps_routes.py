@@ -151,6 +151,25 @@ def fetch_routes_summary(credentials, num_routes=None):
   return routes
 
 
+def fetch_route_detail(credentials, route_id):
+  """Fetch the detailed route record.
+
+  The routes.json collection response omits surface metadata; `surface` and
+  `unpaved_pct` are only served by the per-route detail endpoint.
+  """
+  auth = (credentials['api_key'], credentials['auth_token'])
+  try:
+    response = requests_get_json(
+        f'{RWGPS_API_BASE}/routes/{route_id}.json', auth=auth
+    )
+  except Exception as exc:
+    print(f'Error fetching RWGPS route detail {route_id}: {exc}')
+    return {}
+  if isinstance(response, dict):
+    return response.get('route') or response
+  return {}
+
+
 def fetch_route_polyline(credentials, route_id):
   """Fetch the Google-encoded display polyline for a single route."""
   auth = (credentials['api_key'], credentials['auth_token'])
@@ -297,6 +316,10 @@ def main():
     if route_id in existing and existing[route_id] == summary.get('updated_at'):
       continue
     summary['polyline'] = fetch_route_polyline(credentials, route_id)
+    detail = fetch_route_detail(credentials, route_id)
+    for field in ('surface', 'unpaved_pct'):
+      if summary.get(field) is None and detail.get(field) is not None:
+        summary[field] = detail[field]
     routes_raw.append(summary)
     time.sleep(FETCH_MIN_INTERVAL_S)
 
