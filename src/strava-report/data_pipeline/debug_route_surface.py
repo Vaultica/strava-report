@@ -15,6 +15,7 @@ import argparse
 import json
 from collections import Counter
 
+import requests
 from google.cloud import bigquery
 
 import surface_enrichment as se
@@ -68,7 +69,15 @@ def main():
   sample = se._downsample(points)
   print(f'Sampling {len(sample)} points for enrichment')
 
-  ways = se._parse_ways(se._query_overpass(se._bbox(sample)))
+  try:
+    ways = se._parse_ways(se._query_overpass(se._bbox(sample)))
+  except requests.RequestException as exc:
+    raise SystemExit(
+        f'Overpass request failed ({se.OVERPASS_URL}): {exc}\n'
+        'The enrichment degrades to no surface data in this state. '
+        'Check connectivity or point OVERPASS_URL at a mirror, e.g. '
+        'https://overpass.kumi.systems/api/interpreter'
+    )
   print(f'Overpass returned {len(ways)} tagged highway ways in the route bbox')
   if not ways:
     print('No tagged ways -> enrichment degrades to (None, None), class stays unknown')

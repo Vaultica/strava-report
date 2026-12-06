@@ -126,7 +126,9 @@ with strava_raw as (
 -- Unified surface measure. Priority: source-provided surface (RideWithGPS
 -- native data or Overpass-derived values landed by the pipelines), then the
 -- OSM enrichment model (when enabled), then the athlete-declared Strava
--- sub_type (1 road, 2 mtb, 3 gravel, 4 trail, 5 mixed), else unknown.
+-- sub_type (2 mtb, 3 gravel, 4 trail -> mostly_unpaved, 1 road -> paved),
+-- else unknown. sub_type 5 ("mixed surface") is athlete-declared and proved
+-- unreliable on real data, so it is ignored rather than trusted as gravel.
 , surfaced as (
   select
     *,
@@ -139,7 +141,6 @@ with strava_raw as (
           else 'paved'
         end
       when cast(sub_type as int64) in (2, 3, 4) then 'mostly_unpaved'
-      when cast(sub_type as int64) = 5 then 'mixed'
       when cast(sub_type as int64) = 1 then 'paved'
       else 'unknown'
     end as surface_class,
@@ -152,7 +153,7 @@ with strava_raw as (
     case
       when surface is not null then 'source'
       when osm_unpaved_pct is not null and osm_tagged_pct >= {{ var('osm_min_tagged_pct', 50) }} then 'osm'
-      when sub_type is not null then 'strava'
+      when cast(sub_type as int64) in (1, 2, 3, 4) then 'strava'
       else null
     end as surface_source
   from osm_surfaced

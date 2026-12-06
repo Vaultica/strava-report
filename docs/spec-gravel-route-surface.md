@@ -45,7 +45,9 @@ All routes get three columns, derived in priority order:
    model — share of matched OSM length that is unpaved, only trusted when
    ≥50% of the matched length carries a surface tag (`osm_tagged_pct`).
 3. **Strava `sub_type`** (`surface_source = 'strava'`): 2/3/4 →
-   `mostly_unpaved`, 5 → `mixed`, 1 → `paved`.
+   `mostly_unpaved`, 1 → `paved`. sub_type 5 ("mixed surface") is ignored:
+   it is athlete-declared and QA on the real route library showed it flags
+   predominantly tarmac routes as mixed.
 
 - `surface_class`: `paved` | `mostly_paved` | `mixed` | `mostly_unpaved` | `unknown`
 - `unpaved_pct`: FLOAT 0–100, where a measured/declared value exists
