@@ -87,6 +87,15 @@ def parse_arguments():
       action='store_true',
       help='Replace the destination table instead of appending',
   )
+  parser.add_argument(
+      '--max-enrich',
+      type=int,
+      default=20,
+      help=(
+          'Maximum routes to freshly enrich per run (Overpass calls); the '
+          'unknown backlog drains at this rate. --replace ignores the cap.'
+      ),
+  )
   return parser.parse_args()
 
 
@@ -151,12 +160,20 @@ def fetch_existing_enrichment(table=DESTINATION_TABLE):
     return {}
 
 
-def transform_routes(routes_raw, selected_columns, known_enrichment=None):
-  """Transform raw route JSON into a cleaned DataFrame matching schema."""
+def transform_routes(routes_raw, selected_columns, known_enrichment=None, max_enrich=None):
+  """Transform raw route JSON into a cleaned DataFrame matching schema.
+
+  `max_enrich` bounds the number of fresh (non-reused) Overpass enrichments
+  per run; unknown routes past the cap land with NULL surface fields and are
+  retried on a later run. None means unlimited (used by --replace).
+  """
   known_enrichment = known_enrichment or {}
   fetched_at = pd.Timestamp.now('UTC')
   data = []
   reused = 0
+  enriched = 0
+  deferred = 0
+  budget = max_enrich
   total = len(routes_raw)
   for i, route in enumerate(routes_raw):
     polyline_str = (route.get('map') or {}).get('summary_polyline') or None
@@ -176,9 +193,20 @@ def transform_routes(routes_raw, selected_columns, known_enrichment=None):
       reused += 1
     else:
       city, state, country = reverse_geocode(start_lat, start_lng)
-      surface, unpaved_pct = enrich_route_surface(points)
+      surface, unpaved_pct = None, None
+      if budget is None or budget > 0:
+        surface, unpaved_pct = enrich_route_surface(points)
+        enriched += 1
+        if budget is not None:
+          budget -= 1
+      else:
+        deferred += 1
     if (i + 1) % 10 == 0 or i + 1 == total:
-      print(f'Route {i + 1}/{total} processed ({reused} reused).', flush=True)
+      print(
+          f'Route {i + 1}/{total} processed '
+          f'({reused} reused, {enriched} enriched, {deferred} deferred).',
+          flush=True,
+      )
 
     row = {
         'id': route.get('id'),
@@ -209,7 +237,7 @@ def transform_routes(routes_raw, selected_columns, known_enrichment=None):
 
   print(
       f'Enrichment: {reused} routes reused from {DESTINATION_TABLE}, '
-      f'{len(data) - reused} enriched fresh.'
+      f'{enriched} enriched fresh, {deferred} deferred to a later run.'
   )
   return pd.DataFrame(data, columns=selected_columns)
 
@@ -240,7 +268,10 @@ def main():
     return
 
   known = {} if args.replace else fetch_existing_enrichment()
-  df = transform_routes(routes_raw, MY_COLS, known_enrichment=known)
+  max_enrich = None if args.replace else args.max_enrich
+  df = transform_routes(
+      routes_raw, MY_COLS, known_enrichment=known, max_enrich=max_enrich
+  )
   if_exists = 'replace' if args.replace else 'append'
   load_to_bigquery(df, if_exists=if_exists)
 
