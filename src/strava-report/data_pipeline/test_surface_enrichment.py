@@ -251,6 +251,27 @@ class TestEnrichRouteSurface(unittest.TestCase):
 
     mock_sleep.assert_any_call(30)
 
+  @patch('surface_enrichment.time.sleep')
+  @patch('surface_enrichment.requests.get')
+  def test_query_overpass_rotates_mirrors(self, mock_requests_get, mock_sleep):
+    throttled = MagicMock()
+    throttled.status_code = 429
+    throttled.headers = {}
+    throttled.raise_for_status.side_effect = requests.HTTPError('429')
+    ok = MagicMock()
+    ok.status_code = 200
+    ok.headers = {}
+    ok.json.return_value = {'elements': []}
+    mock_requests_get.side_effect = [throttled, ok]
+    app._last_overpass_ts = 0.0
+    mirrors = ['https://a.test/api', 'https://b.test/api']
+
+    with patch.object(app, 'OVERPASS_URLS', mirrors):
+      app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+    urls = [call.args[0] for call in mock_requests_get.call_args_list]
+    self.assertEqual(urls, mirrors)
+
 
 if __name__ == '__main__':
   unittest.main()

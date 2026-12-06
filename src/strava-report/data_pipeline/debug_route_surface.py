@@ -73,10 +73,11 @@ def main():
     ways = se._parse_ways(se._query_overpass(se._bbox(sample)))
   except requests.RequestException as exc:
     raise SystemExit(
-        f'Overpass request failed ({se.OVERPASS_URL}): {exc}\n'
+        f'Overpass request failed after {se.OVERPASS_RETRIES} attempts across '
+        f'{len(se.OVERPASS_URLS)} mirrors: {exc}\n'
         'The enrichment degrades to no surface data in this state. '
-        'Check connectivity or point OVERPASS_URL at a mirror, e.g. '
-        'https://overpass.kumi.systems/api/interpreter'
+        'Set OVERPASS_URL to a comma-separated list of reachable mirrors, '
+        'e.g. https://overpass.kumi.systems/api/interpreter'
     )
   print(f'Overpass returned {len(ways)} tagged highway ways in the route bbox')
   if not ways:

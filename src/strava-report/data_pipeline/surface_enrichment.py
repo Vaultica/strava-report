@@ -14,9 +14,16 @@ import time
 
 import requests
 
-OVERPASS_URL = os.environ.get(
-    'OVERPASS_URL', 'https://overpass-api.de/api/interpreter'
-)
+OVERPASS_URLS = [
+    url.strip()
+    for url in os.environ.get(
+        'OVERPASS_URL',
+        'https://overpass-api.de/api/interpreter,'
+        'https://overpass.kumi.systems/api/interpreter,'
+        'https://overpass.private.coffee/api/interpreter',
+    ).split(',')
+    if url.strip()
+]
 OVERPASS_MIN_INTERVAL_S = 1.1
 OVERPASS_TIMEOUT_S = 60
 OVERPASS_RETRIES = 3
@@ -129,8 +136,9 @@ def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
     if elapsed < OVERPASS_MIN_INTERVAL_S:
       time.sleep(OVERPASS_MIN_INTERVAL_S - elapsed)
 
+    url = OVERPASS_URLS[attempt % len(OVERPASS_URLS)]
     response = requests.get(
-        OVERPASS_URL, params={'data': query}, timeout=timeout + 10
+        url, params={'data': query}, timeout=timeout + 10
     )
     _last_overpass_ts = time.time()
 
