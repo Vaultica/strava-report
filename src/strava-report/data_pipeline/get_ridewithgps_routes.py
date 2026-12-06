@@ -242,6 +242,8 @@ def transform_routes(routes_raw, selected_columns):
       raw_type = raw_type.get('name')
 
     unpaved_pct = route.get('unpaved_pct')
+    if unpaved_pct is not None and float(unpaved_pct) < 0:
+      unpaved_pct = None
 
     row = {
         'id': str(route.get('id')),

@@ -26,7 +26,7 @@ class TestRouteFetching(unittest.TestCase):
     first_call = mock_get_json.call_args_list[0]
     self.assertEqual(first_call.kwargs["params"], {"page": 1, "per_page": 50})
     second_call = mock_get_json.call_args_list[1]
-    self.assertEqual(second_call.kwargs["params"], {"page": 2, "per_page": 20})
+    self.assertEqual(second_call.kwargs["params"], {"page": 2, "per_page": 50})
 
   @patch("get_ridewithgps_routes.requests_get_json")
   def test_fetch_routes_summary_stops_on_empty_page(self, mock_get_json):
@@ -135,6 +135,7 @@ class TestTransformRoutes(unittest.TestCase):
             "polyline": "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
         },
         {"id": 2, "name": "No GPS Route", "private": True},
+        {"id": 3, "name": "Unanalysed Route", "unpaved_pct": -1, "private": False},
     ]
 
     df = app.transform_routes(raw_routes, app.MY_COLS)
@@ -167,6 +168,10 @@ class TestTransformRoutes(unittest.TestCase):
     self.assertTrue(pd.isna(second["unpaved_pct"]))
     self.assertTrue(second["private"])
     self.assertEqual(second["source"], "rwgps")
+
+    third = df.iloc[2]
+    self.assertTrue(pd.isna(third["surface"]))
+    self.assertTrue(pd.isna(third["unpaved_pct"]))
 
   def test_transform_routes_type_fallbacks(self):
     raw_routes = [

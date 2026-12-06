@@ -15,7 +15,8 @@ with strava_raw as (
     cast(type as string)                  as type,
     sub_type,
     surface,
-    cast(unpaved_pct as float64)          as source_unpaved_pct,
+    case when cast(unpaved_pct as float64) >= 0
+      then cast(unpaved_pct as float64) end as source_unpaved_pct,
     round(distance/1000, 1)               as distance_km,
     round(elevation_gain, 0)              as elevation_gain,
     polyline,
@@ -44,7 +45,8 @@ with strava_raw as (
     type,
     cast(null as int64)      as sub_type,
     surface,
-    cast(unpaved_pct as float64) as source_unpaved_pct,
+    case when cast(unpaved_pct as float64) >= 0
+      then cast(unpaved_pct as float64) end as source_unpaved_pct,
     round(distance/1000, 1)  as distance_km,
     round(elevation_gain, 0) as elevation_gain,
     polyline,
