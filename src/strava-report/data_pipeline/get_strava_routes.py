@@ -153,7 +153,8 @@ def transform_routes(routes_raw, selected_columns, known_enrichment=None):
   fetched_at = pd.Timestamp.now('UTC')
   data = []
   reused = 0
-  for route in routes_raw:
+  total = len(routes_raw)
+  for i, route in enumerate(routes_raw):
     polyline_str = (route.get('map') or {}).get('summary_polyline') or None
     points = decode_route_points(polyline_str)
     start_lat = points[0][0] if points else None
@@ -172,6 +173,8 @@ def transform_routes(routes_raw, selected_columns, known_enrichment=None):
     else:
       city, state, country = reverse_geocode(start_lat, start_lng)
       surface, unpaved_pct = enrich_route_surface(points)
+    if (i + 1) % 10 == 0 or i + 1 == total:
+      print(f'Route {i + 1}/{total} processed ({reused} reused).', flush=True)
 
     row = {
         'id': route.get('id'),
