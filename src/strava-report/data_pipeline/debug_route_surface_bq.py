@@ -213,7 +213,7 @@ def main():
         'covered_share': round(covered, 3),
         'matched_km': round(row.matched_m / 1000, 1),
         'surface_breakdown': [
-            {'surface': s.surface, 'meters': float(s.meters)}
+            {'surface': s['surface'], 'meters': float(s['meters'])}
             for s in row.surface_breakdown
         ],
     })
