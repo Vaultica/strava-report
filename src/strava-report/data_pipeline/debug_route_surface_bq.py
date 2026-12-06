@@ -173,6 +173,7 @@ def main():
   dry_run = client.query(
       query,
       job_config=bigquery.QueryJobConfig(dry_run=True, use_query_cache=False),
+      location='US',
   )
   print(f'Dry run: {dry_run.total_bytes_processed / 1e9:.1f} GB scanned '
         f'(~${dry_run.total_bytes_processed / 1e12 * COST_PER_TB_USD:.2f} '
@@ -191,8 +192,9 @@ def main():
           [{'id': r['id'], 'name': r['name'], 'wkt': r['wkt']} for r in routes]
       ))
   ])
-  job_config.location = 'US'
-  rows = list(client.query(query, job_config=job_config).result())
+  rows = list(
+      client.query(query, job_config=job_config, location='US').result()
+  )
 
   results = []
   for row in rows:
