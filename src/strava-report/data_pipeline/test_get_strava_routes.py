@@ -93,6 +93,14 @@ class TestTransformRoutes(unittest.TestCase):
     )
     self.geocoder_patch.start()
     self.addCleanup(self.geocoder_patch.stop)
+    self.surface_patch = patch(
+        "get_strava_routes.enrich_route_surface",
+        side_effect=lambda points: (
+            ("mostly_unpaved", 82.0) if points else (None, None)
+        ),
+    )
+    self.surface_patch.start()
+    self.addCleanup(self.surface_patch.stop)
 
   def test_transform_routes_schema_and_enrichment(self):
     raw_routes = [
@@ -101,6 +109,7 @@ class TestTransformRoutes(unittest.TestCase):
             "name": "Santa Cruz Century",
             "description": "A big loop",
             "type": 1,
+            "sub_type": 3,
             "distance": 173625.6,
             "elevation_gain": 2964.6,
             "private": False,
@@ -120,6 +129,9 @@ class TestTransformRoutes(unittest.TestCase):
     self.assertEqual(first["start_lat"], 38.5)
     self.assertEqual(first["start_lng"], -120.2)
     self.assertEqual(first["city"], "Richmond")
+    self.assertEqual(first["sub_type"], 3)
+    self.assertEqual(first["surface"], "mostly_unpaved")
+    self.assertEqual(first["unpaved_pct"], 82.0)
     coords = json.loads(first["coords_json"])
     self.assertEqual(coords[0], [38.5, -120.2])
     self.assertEqual(coords[-1], [43.252, -126.453])
@@ -132,6 +144,8 @@ class TestTransformRoutes(unittest.TestCase):
     self.assertTrue(pd.isna(second["polyline"]))
     self.assertTrue(pd.isna(second["coords_json"]))
     self.assertTrue(pd.isna(second["start_lat"]))
+    self.assertTrue(pd.isna(second["surface"]))
+    self.assertTrue(pd.isna(second["unpaved_pct"]))
     self.assertTrue(second["private"])
 
 

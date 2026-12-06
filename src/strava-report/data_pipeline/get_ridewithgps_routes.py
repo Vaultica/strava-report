@@ -26,11 +26,22 @@ ROUTES_PER_PAGE = 50
 FETCH_MIN_INTERVAL_S = 1.05
 SECRET_NAME = 'rwgps_credentials'
 
+# Normalise RWGPS surface labels onto the unified vocabulary used by dbt and
+# the dashboard: paved / mostly_paved / mixed / mostly_unpaved (unknown -> None).
+RWGPS_SURFACE_CLASS_MAP = {
+    'paved': 'paved',
+    'mostly_paved': 'mostly_paved',
+    'mixed_surfaces': 'mixed',
+    'mostly_unpaved': 'mostly_unpaved',
+}
+
 MY_COLS = [
     'id',
     'name',
     'description',
     'type',
+    'surface',
+    'unpaved_pct',
     'distance',
     'elevation_gain',
     'polyline',
@@ -52,6 +63,8 @@ TABLE_SCHEMA = [
     {'name': 'name', 'type': 'STRING'},
     {'name': 'description', 'type': 'STRING'},
     {'name': 'type', 'type': 'STRING'},
+    {'name': 'surface', 'type': 'STRING'},
+    {'name': 'unpaved_pct', 'type': 'FLOAT'},
     {'name': 'distance', 'type': 'FLOAT'},
     {'name': 'elevation_gain', 'type': 'FLOAT'},
     {'name': 'polyline', 'type': 'STRING'},
@@ -209,11 +222,17 @@ def transform_routes(routes_raw, selected_columns):
     if isinstance(raw_type, dict):
       raw_type = raw_type.get('name')
 
+    unpaved_pct = route.get('unpaved_pct')
+
     row = {
         'id': str(route.get('id')),
         'name': route.get('name'),
         'description': route.get('description'),
         'type': str(raw_type) if raw_type is not None else None,
+        'surface': RWGPS_SURFACE_CLASS_MAP.get(route.get('surface')),
+        'unpaved_pct': (
+            float(unpaved_pct) if unpaved_pct is not None else None
+        ),
         'distance': float(route['distance']) if route.get('distance') is not None else None,
         'elevation_gain': (
             float(route['elevation_gain'])

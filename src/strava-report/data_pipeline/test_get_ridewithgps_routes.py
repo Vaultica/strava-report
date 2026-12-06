@@ -125,6 +125,8 @@ class TestTransformRoutes(unittest.TestCase):
             "name": "Santa Cruz Century",
             "description": "A big loop",
             "activity_type": "ride",
+            "surface": "mixed_surfaces",
+            "unpaved_pct": 55,
             "distance": 173625.6,
             "elevation_gain": 2964.6,
             "private": False,
@@ -144,6 +146,8 @@ class TestTransformRoutes(unittest.TestCase):
     self.assertEqual(first["id"], "78901")
     self.assertEqual(first["source"], "rwgps")
     self.assertEqual(first["type"], "ride")
+    self.assertEqual(first["surface"], "mixed")
+    self.assertEqual(first["unpaved_pct"], 55.0)
     self.assertEqual(first["start_lat"], 38.5)
     self.assertEqual(first["start_lng"], -120.2)
     self.assertEqual(first["city"], "Richmond")
@@ -159,6 +163,8 @@ class TestTransformRoutes(unittest.TestCase):
     self.assertTrue(pd.isna(second["polyline"]))
     self.assertTrue(pd.isna(second["coords_json"]))
     self.assertTrue(pd.isna(second["start_lat"]))
+    self.assertTrue(pd.isna(second["surface"]))
+    self.assertTrue(pd.isna(second["unpaved_pct"]))
     self.assertTrue(second["private"])
     self.assertEqual(second["source"], "rwgps")
 

@@ -102,3 +102,36 @@ Two steps, in order:
 
 Both steps are idempotent; if the column already exists (e.g. it was added
 manually during deployment), the ALTERs are no-ops.
+
+
+## 004_route_surface.sql — route surface metadata (gravel feature)
+
+Run with `bq query --use_legacy_sql=false < migrations/004_route_surface.sql`
+or paste the sections into the BigQuery console.
+
+Two steps, in order:
+
+1. **QA schema change** — adds `sub_type` / `surface` / `unpaved_pct` to the QA
+   route landing tables and the unified surface columns to
+   `strava_qa.routes_features` (idempotent). Then rebuild the model once:
+
+   ```bash
+   dbt run --full-refresh --select routes_features --target qa
+   ```
+
+2. **Prod schema change** — same ALTERs on the live tables. Only run after QA
+   testing passes, before the next pipeline execution (which appends the new
+   columns) and before the next `dbt run`.
+
+The unified `surface_class` / `unpaved_pct` / `surface_source` columns come from
+source-provided data (RideWithGPS native fields, Overpass-derived values for
+Strava routes) and the athlete-declared Strava `sub_type`. The optional
+`routes_surface` dbt model adds measured OSM enrichment; it is disabled by
+default because `bigquery-public-data.geo_openstreetmap` lives in the US
+multi-region while the project datasets are in europe-west2. Enable it once the
+OSM data is available in europe-west2 with:
+
+```bash
+dbt run --full-refresh --select routes_surface routes_features \
+  --vars '{enable_osm_surface: true}'
+```
