@@ -19,6 +19,7 @@ DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.new_routes')
 
 STRAVA_API_BASE = 'https://www.strava.com/api/v3'
 ROUTES_PER_PAGE = 30
+STRAVA_TIMEOUT_S = 30
 
 MY_COLS = [
     'id',
@@ -92,7 +93,9 @@ def parse_arguments():
 def fetch_athlete_id(token):
   """Fetch the authenticated athlete's ID."""
   response = requests.get(
-      f'{STRAVA_API_BASE}/athlete', headers={'Authorization': f'Bearer {token}'}
+      f'{STRAVA_API_BASE}/athlete',
+      headers={'Authorization': f'Bearer {token}'},
+      timeout=STRAVA_TIMEOUT_S,
   )
   response.raise_for_status()
   return response.json()['id']
@@ -110,6 +113,7 @@ def fetch_routes(token, athlete_id, num_routes=100):
         f'{STRAVA_API_BASE}/athletes/{athlete_id}/routes',
         headers=headers,
         params={'page': page, 'per_page': per_page},
+        timeout=STRAVA_TIMEOUT_S,
     )
     response.raise_for_status()
     page_data = response.json()
