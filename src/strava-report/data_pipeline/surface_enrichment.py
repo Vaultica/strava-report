@@ -142,17 +142,28 @@ def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
     )
     _last_overpass_ts = time.time()
 
+    body = {}
+    if response.status_code == 200:
+      try:
+        body = response.json()
+      except ValueError:
+        body = {}
+
+    # Overpass reports IP bans/rate limits as HTTP 200 with an 'error' key,
+    # which looks exactly like an empty result; treat it as retryable so the
+    # next mirror gets tried instead of silently degrading every route.
+    error_message = body.get('error')
     retryable = (
-        response.status_code == 429 or 500 <= response.status_code < 600
+        response.status_code == 429 or 500 <= response.status_code < 600 or bool(error_message)
     )
     if retryable and attempt < OVERPASS_RETRIES - 1:
       delay = _retry_delay(response, attempt)
-      print(f'Overpass returned {response.status_code}, retrying in {delay}s')
+      print(f'Overpass failed ({str(error_message or response.status_code)[:80]}), retrying in {delay}s')
       time.sleep(delay)
       continue
 
     response.raise_for_status()
-    return response.json().get('elements', [])
+    return body.get('elements', [])
 
   response.raise_for_status()
 

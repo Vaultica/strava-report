@@ -272,6 +272,30 @@ class TestEnrichRouteSurface(unittest.TestCase):
     urls = [call.args[0] for call in mock_requests_get.call_args_list]
     self.assertEqual(urls, mirrors)
 
+  @patch('surface_enrichment.time.sleep')
+  @patch('surface_enrichment.requests.get')
+  def test_query_overpass_rotates_on_ban_body(self, mock_requests_get, mock_sleep):
+    # overpass-api.de returns HTTP 200 with an 'error' key for banned IPs;
+    # that must rotate to the next mirror, not look like an empty result.
+    banned = MagicMock()
+    banned.status_code = 200
+    banned.headers = {}
+    banned.json.return_value = {'error': 'Your queries are permanently banned from overpass-api.de.'}
+    ok = MagicMock()
+    ok.status_code = 200
+    ok.headers = {}
+    ok.json.return_value = {'elements': [{'type': 'way'}]}
+    mock_requests_get.side_effect = [banned, ok]
+    app._last_overpass_ts = 0.0
+    mirrors = ['https://a.test/api', 'https://b.test/api']
+
+    with patch.object(app, 'OVERPASS_URLS', mirrors):
+      elements = app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+    urls = [call.args[0] for call in mock_requests_get.call_args_list]
+    self.assertEqual(urls, mirrors)
+    self.assertEqual(elements, [{'type': 'way'}])
+
 
 if __name__ == '__main__':
   unittest.main()
