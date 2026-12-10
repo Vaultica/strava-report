@@ -130,6 +130,8 @@ def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
       'way(%f,%f,%f,%f)[highway][surface];'
       'out geom;'
   ) % (timeout, south, west, north, east)
+  # Some mirrors 429-block requests' default python-requests UA.
+  headers = {'User-Agent': 'strava-report-pipeline/1.0'}
 
   for attempt in range(OVERPASS_RETRIES):
     elapsed = time.time() - _last_overpass_ts
@@ -138,7 +140,7 @@ def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
 
     url = OVERPASS_URLS[attempt % len(OVERPASS_URLS)]
     response = requests.get(
-        url, params={'data': query}, timeout=timeout + 10
+        url, params={'data': query}, headers=headers, timeout=timeout + 10
     )
     _last_overpass_ts = time.time()
 
