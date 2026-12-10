@@ -145,27 +145,53 @@ def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
     _last_overpass_ts = time.time()
 
     body = {}
+    parse_ok = False
     if response.status_code == 200:
       try:
         body = response.json()
+        parse_ok = True
       except ValueError:
         body = {}
 
-    # Overpass reports IP bans/rate limits as HTTP 200 with an 'error' key,
-    # which looks exactly like an empty result; treat it as retryable so the
-    # next mirror gets tried instead of silently degrading every route.
+    # Overpass mirrors fail in ways that all look like an empty result:
+    # IP bans/rate limits as HTTP 200 with an 'error' key, broken instances
+    # as an HTML error page, or as valid JSON with zero elements (e.g. a
+    # partially loaded DB). Treat all of these as retryable so the next
+    # mirror gets tried instead of silently degrading every route. With a
+    # single mirror, or on the final attempt, an empty result is returned
+    # as-is: some areas genuinely have no tagged ways.
     error_message = body.get('error')
+    non_json_body = response.status_code == 200 and not parse_ok
+    empty_from_multi_mirror = (
+        response.status_code == 200
+        and parse_ok
+        and not body.get('elements')
+        and len(OVERPASS_URLS) > 1
+    )
+    if non_json_body:
+      reason = f'{response.status_code} non-JSON response'
+    elif empty_from_multi_mirror:
+      reason = '200 OK with empty result'
+    else:
+      reason = str(error_message or response.status_code)
     retryable = (
-        response.status_code == 429 or 500 <= response.status_code < 600 or bool(error_message)
+        response.status_code == 429
+        or 500 <= response.status_code < 600
+        or bool(error_message)
+        or non_json_body
+        or empty_from_multi_mirror
     )
     if retryable and attempt < OVERPASS_RETRIES - 1:
       delay = _retry_delay(response, attempt)
-      print(f'Overpass failed ({str(error_message or response.status_code)[:80]}), retrying in {delay}s')
+      print(f'Overpass failed ({reason[:80]}), retrying in {delay}s')
       time.sleep(delay)
       continue
 
     response.raise_for_status()
-    return body.get('elements', [])
+    elements = body.get('elements', [])
+    if retryable and not elements:
+      print(f'Overpass gave no usable result ({reason[:80]}); degrading to no surface data')
+    return elements
 
   response.raise_for_status()
 
