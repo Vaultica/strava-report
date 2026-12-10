@@ -8,6 +8,7 @@ import pandas as pd
 import pandas_gbq as gbq
 import polyline
 import requests
+from google.cloud import bigquery
 
 from geocoding import reverse_geocode
 from strava_auth import PROJECT_ID, get_valid_token
@@ -18,6 +19,7 @@ DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.new_routes')
 
 STRAVA_API_BASE = 'https://www.strava.com/api/v3'
 ROUTES_PER_PAGE = 30
+STRAVA_TIMEOUT_S = 30
 
 MY_COLS = [
     'id',
@@ -85,13 +87,24 @@ def parse_arguments():
       action='store_true',
       help='Replace the destination table instead of appending',
   )
+  parser.add_argument(
+      '--max-enrich',
+      type=int,
+      default=20,
+      help=(
+          'Maximum routes to freshly enrich per run (Overpass calls); the '
+          'unknown backlog drains at this rate. --replace ignores the cap.'
+      ),
+  )
   return parser.parse_args()
 
 
 def fetch_athlete_id(token):
   """Fetch the authenticated athlete's ID."""
   response = requests.get(
-      f'{STRAVA_API_BASE}/athlete', headers={'Authorization': f'Bearer {token}'}
+      f'{STRAVA_API_BASE}/athlete',
+      headers={'Authorization': f'Bearer {token}'},
+      timeout=STRAVA_TIMEOUT_S,
   )
   response.raise_for_status()
   return response.json()['id']
@@ -109,6 +122,7 @@ def fetch_routes(token, athlete_id, num_routes=100):
         f'{STRAVA_API_BASE}/athletes/{athlete_id}/routes',
         headers=headers,
         params={'page': page, 'per_page': per_page},
+        timeout=STRAVA_TIMEOUT_S,
     )
     response.raise_for_status()
     page_data = response.json()
@@ -126,11 +140,42 @@ def decode_route_points(polyline_str):
   return polyline.decode(polyline_str)
 
 
-def transform_routes(routes_raw, selected_columns):
-  """Transform raw route JSON into a cleaned DataFrame matching schema."""
+def fetch_existing_enrichment(table=DESTINATION_TABLE):
+  """Map route id -> prior enrichment for routes already classified.
+
+  Strava routes are immutable until edited, and edits bump `updated_at`, so a
+  matching (id, updated_at) pair means the stored surface fields and geocode
+  are still valid. Skips Overpass queries for unchanged routes on every run.
+  """
+  query = f"""
+      SELECT id, updated_at, surface, unpaved_pct, city, state, country
+      FROM `{PROJECT_ID}.{table}`
+      WHERE surface IS NOT NULL
+  """
+  try:
+    client = bigquery.Client(project=PROJECT_ID)
+    return {row['id']: dict(row) for row in client.query(query).result()}
+  except Exception as exc:  # degrade to full enrichment, never block ingest
+    print(f'Could not read existing enrichment from {table} ({exc}).')
+    return {}
+
+
+def transform_routes(routes_raw, selected_columns, known_enrichment=None, max_enrich=None):
+  """Transform raw route JSON into a cleaned DataFrame matching schema.
+
+  `max_enrich` bounds the number of fresh (non-reused) Overpass enrichments
+  per run; unknown routes past the cap land with NULL surface fields and are
+  retried on a later run. None means unlimited (used by --replace).
+  """
+  known_enrichment = known_enrichment or {}
   fetched_at = pd.Timestamp.now('UTC')
   data = []
-  for route in routes_raw:
+  reused = 0
+  enriched = 0
+  deferred = 0
+  budget = max_enrich
+  total = len(routes_raw)
+  for i, route in enumerate(routes_raw):
     polyline_str = (route.get('map') or {}).get('summary_polyline') or None
     points = decode_route_points(polyline_str)
     start_lat = points[0][0] if points else None
@@ -140,8 +185,28 @@ def transform_routes(routes_raw, selected_columns):
         if points
         else None
     )
-    city, state, country = reverse_geocode(start_lat, start_lng)
-    surface, unpaved_pct = enrich_route_surface(points)
+    updated_at = pd.to_datetime(route.get('updated_at'), utc=True, errors='coerce')
+    prior = known_enrichment.get(route.get('id'))
+    if prior and prior['updated_at'] == updated_at:
+      city, state, country = prior['city'], prior['state'], prior['country']
+      surface, unpaved_pct = prior['surface'], prior['unpaved_pct']
+      reused += 1
+    else:
+      city, state, country = reverse_geocode(start_lat, start_lng)
+      surface, unpaved_pct = None, None
+      if budget is None or budget > 0:
+        surface, unpaved_pct = enrich_route_surface(points)
+        enriched += 1
+        if budget is not None:
+          budget -= 1
+      else:
+        deferred += 1
+    if (i + 1) % 10 == 0 or i + 1 == total:
+      print(
+          f'Route {i + 1}/{total} processed '
+          f'({reused} reused, {enriched} enriched, {deferred} deferred).',
+          flush=True,
+      )
 
     row = {
         'id': route.get('id'),
@@ -163,15 +228,17 @@ def transform_routes(routes_raw, selected_columns):
         'created_at': pd.to_datetime(
             route.get('created_at'), utc=True, errors='coerce'
         ),
-        'updated_at': pd.to_datetime(
-            route.get('updated_at'), utc=True, errors='coerce'
-        ),
+        'updated_at': updated_at,
         'private': bool(route.get('private', False)),
         'fetched_at': fetched_at,
         'source': 'strava',
     }
     data.append([row[col] for col in selected_columns])
 
+  print(
+      f'Enrichment: {reused} routes reused from {DESTINATION_TABLE}, '
+      f'{enriched} enriched fresh, {deferred} deferred to a later run.'
+  )
   return pd.DataFrame(data, columns=selected_columns)
 
 
@@ -200,7 +267,11 @@ def main():
     print('No routes returned.')
     return
 
-  df = transform_routes(routes_raw, MY_COLS)
+  known = {} if args.replace else fetch_existing_enrichment()
+  max_enrich = None if args.replace else args.max_enrich
+  df = transform_routes(
+      routes_raw, MY_COLS, known_enrichment=known, max_enrich=max_enrich
+  )
   if_exists = 'replace' if args.replace else 'append'
   load_to_bigquery(df, if_exists=if_exists)
 

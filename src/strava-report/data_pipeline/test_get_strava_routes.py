@@ -166,7 +166,7 @@ class TestMainFlow(unittest.TestCase):
       mock_transform,
       mock_load,
   ):
-    mock_parse.return_value = MagicMock(num_routes=100, replace=False)
+    mock_parse.return_value = MagicMock(num_routes=100, replace=False, max_enrich=20)
     mock_token.return_value = "fake_token"
     mock_athlete.return_value = 12345
     mock_fetch.return_value = [{"id": 1}]
@@ -176,8 +176,129 @@ class TestMainFlow(unittest.TestCase):
     app.main()
 
     mock_fetch.assert_called_once_with("fake_token", 12345, num_routes=100)
-    mock_transform.assert_called_once_with([{"id": 1}], app.MY_COLS)
+    mock_transform.assert_called_once_with(
+        [{"id": 1}], app.MY_COLS, known_enrichment={}, max_enrich=20
+    )
     mock_load.assert_called_once_with(mock_df, if_exists="append")
+
+  @patch("get_strava_routes.fetch_existing_enrichment")
+  @patch("get_strava_routes.load_to_bigquery")
+  @patch("get_strava_routes.transform_routes")
+  @patch("get_strava_routes.fetch_routes")
+  @patch("get_strava_routes.fetch_athlete_id")
+  @patch("get_strava_routes.get_valid_token")
+  @patch("get_strava_routes.parse_arguments")
+  def test_main_pipeline_replace_skips_known_lookup(
+      self,
+      mock_parse,
+      mock_token,
+      mock_athlete,
+      mock_fetch,
+      mock_transform,
+      mock_load,
+      mock_known,
+  ):
+    mock_parse.return_value = MagicMock(num_routes=100, replace=True, max_enrich=20)
+    mock_token.return_value = "fake_token"
+    mock_athlete.return_value = 12345
+    mock_fetch.return_value = [{"id": 1}]
+    mock_transform.return_value = MagicMock()
+
+    app.main()
+
+    mock_known.assert_not_called()
+    mock_transform.assert_called_once_with(
+        [{"id": 1}], app.MY_COLS, known_enrichment={}, max_enrich=None
+    )
+
+
+class TestEnrichmentReuse(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    self.geocoder_patch = patch(
+        "get_strava_routes.reverse_geocode",
+        return_value=("Richmond", "California", "USA"),
+    )
+    self.geocoder_patch.start()
+    self.addCleanup(self.geocoder_patch.stop)
+    self.surface_patch = patch(
+        "get_strava_routes.enrich_route_surface",
+        return_value=("mostly_unpaved", 82.0),
+    )
+    self.surface_patch.start()
+    self.addCleanup(self.surface_patch.stop)
+
+  RAW_ROUTE = {
+      "id": 1263727,
+      "name": "Santa Cruz Century",
+      "type": 1,
+      "sub_type": 3,
+      "updated_at": "2017-07-04T16:48:36Z",
+      "map": {"summary_polyline": "_p~iF~ps|U_ulLnnqC_mqNvxq`@"},
+  }
+
+  KNOWN = {
+      1263727: {
+          "id": 1263727,
+          "updated_at": pd.Timestamp("2017-07-04T16:48:36Z"),
+          "surface": "mostly_paved",
+          "unpaved_pct": 12.0,
+          "city": "Cached City",
+          "state": "Cached State",
+          "country": "Cached Country",
+      }
+  }
+
+  def test_unchanged_route_reuses_stored_enrichment(self):
+    df = app.transform_routes([self.RAW_ROUTE], app.MY_COLS, self.KNOWN)
+
+    row = df.iloc[0]
+    self.assertEqual(row["surface"], "mostly_paved")
+    self.assertEqual(row["unpaved_pct"], 12.0)
+    self.assertEqual(row["city"], "Cached City")
+    self.assertEqual(row["state"], "Cached State")
+    self.assertEqual(row["country"], "Cached Country")
+
+  def test_edited_route_is_reenriched(self):
+    edited = dict(self.RAW_ROUTE, updated_at="2020-01-01T00:00:00Z")
+    df = app.transform_routes([edited], app.MY_COLS, self.KNOWN)
+
+    row = df.iloc[0]
+    self.assertEqual(row["surface"], "mostly_unpaved")
+    self.assertEqual(row["unpaved_pct"], 82.0)
+    self.assertEqual(row["city"], "Richmond")
+
+  def test_unknown_route_is_enriched(self):
+    df = app.transform_routes([self.RAW_ROUTE], app.MY_COLS, {})
+
+    row = df.iloc[0]
+    self.assertEqual(row["surface"], "mostly_unpaved")
+    self.assertEqual(row["unpaved_pct"], 82.0)
+
+  def test_max_enrich_defers_unknowns_past_cap(self):
+    routes = [dict(self.RAW_ROUTE, id=i) for i in (1, 2, 3)]
+    df = app.transform_routes(routes, app.MY_COLS, {}, max_enrich=2)
+
+    self.assertEqual(df.iloc[0]["surface"], "mostly_unpaved")
+    self.assertEqual(df.iloc[1]["surface"], "mostly_unpaved")
+    self.assertTrue(pd.isna(df.iloc[2]["surface"]))
+    self.assertTrue(pd.isna(df.iloc[2]["unpaved_pct"]))
+
+  def test_max_enrich_cap_does_not_count_reused_routes(self):
+    routes = [dict(self.RAW_ROUTE, id=i) for i in (1263727, 1, 2, 3)]
+    df = app.transform_routes(routes, app.MY_COLS, self.KNOWN, max_enrich=2)
+
+    self.assertEqual(df.iloc[0]["surface"], "mostly_paved")
+    self.assertEqual(df.iloc[1]["surface"], "mostly_unpaved")
+    self.assertEqual(df.iloc[2]["surface"], "mostly_unpaved")
+    self.assertTrue(pd.isna(df.iloc[3]["surface"]))
+
+  def test_max_enrich_none_is_unlimited(self):
+    routes = [dict(self.RAW_ROUTE, id=i) for i in (1, 2, 3)]
+    df = app.transform_routes(routes, app.MY_COLS, {}, max_enrich=None)
+
+    self.assertEqual(df["surface"].notna().sum(), 3)
 
 
 if __name__ == "__main__":
