@@ -35,7 +35,7 @@ SELECT
        + (FLOOR(ST_Y(ST_CENTROID(geometry))) + 90) AS INT64) AS cell,
   (SELECT t.value FROM UNNEST(all_tags) t WHERE t.key = 'surface') AS surface,
   (SELECT t.value FROM UNNEST(all_tags) t WHERE t.key = 'highway') AS highway,
-  ST_ASEWKT(geometry) AS wkt
+  ST_ASTEXT(geometry) AS wkt
 FROM `bigquery-public-data.geo_openstreetmap.planet_features_lines`
 WHERE ST_INTERSECTS(geometry, ST_GEOGFROMTEXT(@bounds))
   AND EXISTS (SELECT 1 FROM UNNEST(all_tags) t WHERE t.key = 'surface')
