@@ -35,7 +35,7 @@ Two enrichment paths feed one unified measure:
   sample point to the nearest way within 25 m. Routes with sparse OSM coverage
   (<40% of points attributed) degrade to `NULL` values. The way source is a
   BigQuery extract of the public `geo_openstreetmap` snapshot
-  (`strava.osm_surface_lines`, built once by `extract_osm_surface.py`, frozen
+  (`strava_osm.osm_surface_lines`, built once by `extract_osm_surface.py`, frozen
   at the 2022-11 snapshot); Overpass mirrors are the fallback when the extract
   is missing or errors.
 

@@ -6,6 +6,10 @@ Source is the frozen bigquery-public-data.geo_openstreetmap snapshot
 (last refreshed 2022-11). The scan cost is ~99 GB (~$0.60) regardless of
 the area extracted, so the default covers all of Europe.
 
+The public dataset only exists in the US multi-region and a query cannot
+span regions, so the extract lands in a dedicated US dataset (strava_osm),
+not the europe-west2 `strava` dataset.
+
 Run once from a machine with BigQuery write access:
     python extract_osm_surface.py
 """
@@ -16,7 +20,9 @@ from google.cloud import bigquery
 
 from strava_auth import PROJECT_ID
 
-DEFAULT_TABLE = 'strava.osm_surface_lines'
+# US multi-region: must match bigquery-public-data, not europe-west2.
+EXTRACT_LOCATION = 'US'
+DEFAULT_TABLE = 'strava_osm.osm_surface_lines'
 # south, west, north, east — generous Europe rectangle
 DEFAULT_BBOX = (34.0, -25.0, 72.0, 45.0)
 
@@ -52,9 +58,15 @@ def main():
       f'{west} {north}, {west} {south}))'
   )
 
+  dataset_id, table_id = args.table.split('.')
   client = bigquery.Client(project=PROJECT_ID)
+  dataset = bigquery.Dataset(f'{PROJECT_ID}.{dataset_id}')
+  dataset.location = EXTRACT_LOCATION
+  client.create_dataset(dataset, exists_ok=True)
+
   job = client.query(
       EXTRACT_SQL.format(project=PROJECT_ID, table=args.table),
+      location=EXTRACT_LOCATION,
       job_config=bigquery.QueryJobConfig(query_parameters=[
           bigquery.ScalarQueryParameter('bounds', 'STRING', bounds),
       ]),

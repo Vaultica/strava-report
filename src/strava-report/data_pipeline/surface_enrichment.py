@@ -32,8 +32,10 @@ OVERPASS_RETRIES = 3
 OVERPASS_RETRY_BACKOFF_S = 5
 
 # BigQuery extract built by extract_osm_surface.py; primary way source.
+# Lives in a US dataset (strava_osm) because the public OSM data it is
+# extracted from only exists in the US multi-region.
 BQ_PROJECT_ID = os.environ.get('BQ_PROJECT_ID', 'secret-compass-181513')
-OSM_SURFACE_TABLE = os.environ.get('OSM_SURFACE_TABLE', 'strava.osm_surface_lines')
+OSM_SURFACE_TABLE = os.environ.get('OSM_SURFACE_TABLE', 'strava_osm.osm_surface_lines')
 
 MATCH_TOLERANCE_M = 25
 MAX_SAMPLE_POINTS = 200
