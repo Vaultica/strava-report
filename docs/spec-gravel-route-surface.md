@@ -31,9 +31,13 @@ Two enrichment paths feed one unified measure:
   measurement. Strava's own OSM-derived surface breakdown is **not** exposed
   via the API, so the pipeline estimates it from OpenStreetMap directly:
   `surface_enrichment.py` samples the decoded polyline (≤200 points), fetches
-  highway ways with a `surface` tag from Overpass for the route bbox, and
-  attributes each sample point to the nearest way within 25 m. Routes with
-  sparse OSM coverage (<40% of points attributed) degrade to `NULL` values.
+  highway ways with a `surface` tag for the route bbox, and attributes each
+  sample point to the nearest way within 25 m. Routes with sparse OSM coverage
+  (<40% of points attributed) degrade to `NULL` values. The way source is a
+  BigQuery extract of the public `geo_openstreetmap` snapshot
+  (`strava_osm.osm_surface_lines`, built once by `extract_osm_surface.py`, frozen
+  at the 2022-11 snapshot); Overpass mirrors are the fallback when the extract
+  is missing or errors.
 
 ## 3. Unified measure (dbt `routes_features`)
 

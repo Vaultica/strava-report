@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -247,7 +248,9 @@ class TestEnrichRouteSurface(unittest.TestCase):
     mock_requests_get.side_effect = [throttled, ok]
     app._last_overpass_ts = 0.0
 
-    app._query_overpass((50.0, -1.0, 52.0, 1.0))
+    # Single mirror: the post-retry empty result is returned as-is.
+    with patch.object(app, 'OVERPASS_URLS', ['https://a.test/api']):
+      app._query_overpass((50.0, -1.0, 52.0, 1.0))
 
     mock_sleep.assert_any_call(30)
 
@@ -261,7 +264,9 @@ class TestEnrichRouteSurface(unittest.TestCase):
     ok = MagicMock()
     ok.status_code = 200
     ok.headers = {}
-    ok.json.return_value = {'elements': []}
+    # Non-empty result: an empty one would rotate again under the
+    # multi-mirror empty-result policy.
+    ok.json.return_value = {'elements': [{'type': 'way'}]}
     mock_requests_get.side_effect = [throttled, ok]
     app._last_overpass_ts = 0.0
     mirrors = ['https://a.test/api', 'https://b.test/api']
@@ -271,6 +276,162 @@ class TestEnrichRouteSurface(unittest.TestCase):
 
     urls = [call.args[0] for call in mock_requests_get.call_args_list]
     self.assertEqual(urls, mirrors)
+
+  @patch('surface_enrichment.time.sleep')
+  @patch('surface_enrichment.requests.get')
+  def test_query_overpass_rotates_on_ban_body(self, mock_requests_get, mock_sleep):
+    # overpass-api.de returns HTTP 200 with an 'error' key for banned IPs;
+    # that must rotate to the next mirror, not look like an empty result.
+    banned = MagicMock()
+    banned.status_code = 200
+    banned.headers = {}
+    banned.json.return_value = {'error': 'Your queries are permanently banned from overpass-api.de.'}
+    ok = MagicMock()
+    ok.status_code = 200
+    ok.headers = {}
+    ok.json.return_value = {'elements': [{'type': 'way'}]}
+    mock_requests_get.side_effect = [banned, ok]
+    app._last_overpass_ts = 0.0
+    mirrors = ['https://a.test/api', 'https://b.test/api']
+
+    with patch.object(app, 'OVERPASS_URLS', mirrors):
+      elements = app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+    urls = [call.args[0] for call in mock_requests_get.call_args_list]
+    self.assertEqual(urls, mirrors)
+    self.assertEqual(elements, [{'type': 'way'}])
+
+  @patch('surface_enrichment.time.sleep')
+  @patch('surface_enrichment.requests.get')
+  def test_query_overpass_rotates_on_html_body(self, mock_requests_get, mock_sleep):
+    # Broken mirrors serve HTTP 200 HTML error pages (e.g. during a DB
+    # reload); that must rotate to the next mirror, not look like an empty
+    # result.
+    html = MagicMock()
+    html.status_code = 200
+    html.headers = {}
+    html.json.side_effect = ValueError('Expecting value')
+    ok = MagicMock()
+    ok.status_code = 200
+    ok.headers = {}
+    ok.json.return_value = {'elements': [{'type': 'way'}]}
+    mock_requests_get.side_effect = [html, ok]
+    app._last_overpass_ts = 0.0
+    mirrors = ['https://a.test/api', 'https://b.test/api']
+
+    with patch.object(app, 'OVERPASS_URLS', mirrors):
+      elements = app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+    urls = [call.args[0] for call in mock_requests_get.call_args_list]
+    self.assertEqual(urls, mirrors)
+    self.assertEqual(elements, [{'type': 'way'}])
+
+  @patch('surface_enrichment.time.sleep')
+  @patch('surface_enrichment.requests.get')
+  def test_query_overpass_rotates_on_empty_elements(self, mock_requests_get, mock_sleep):
+    # A partially loaded mirror can answer valid JSON with zero elements;
+    # with several mirrors configured that must rotate, not degrade.
+    empty = MagicMock()
+    empty.status_code = 200
+    empty.headers = {}
+    empty.json.return_value = {'elements': [], 'osm3s': {'timestamp_osm_base': '119092'}}
+    ok = MagicMock()
+    ok.status_code = 200
+    ok.headers = {}
+    ok.json.return_value = {'elements': [{'type': 'way'}]}
+    mock_requests_get.side_effect = [empty, ok]
+    app._last_overpass_ts = 0.0
+    mirrors = ['https://a.test/api', 'https://b.test/api']
+
+    with patch.object(app, 'OVERPASS_URLS', mirrors):
+      elements = app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+    urls = [call.args[0] for call in mock_requests_get.call_args_list]
+    self.assertEqual(urls, mirrors)
+    self.assertEqual(elements, [{'type': 'way'}])
+
+  @patch('surface_enrichment.time.sleep')
+  @patch('surface_enrichment.requests.get')
+  def test_query_overpass_keeps_empty_result_for_single_mirror(
+      self, mock_requests_get, mock_sleep):
+    # With one mirror an empty result is legitimately empty: no retry, no
+    # rotation, elements returned as-is.
+    empty = MagicMock()
+    empty.status_code = 200
+    empty.headers = {}
+    empty.json.return_value = {'elements': []}
+    mock_requests_get.return_value = empty
+    app._last_overpass_ts = 0.0
+
+    with patch.object(app, 'OVERPASS_URLS', ['https://a.test/api']):
+      elements = app._query_overpass((50.0, -1.0, 52.0, 1.0))
+
+    self.assertEqual(mock_requests_get.call_count, 1)
+    self.assertEqual(elements, [])
+
+  @patch('surface_enrichment._query_overpass')
+  @patch('surface_enrichment._query_bq_elements')
+  def test_fetch_ways_prefers_bigquery(self, mock_bq, mock_overpass):
+    mock_bq.return_value = [{'type': 'way'}]
+
+    ways = app._fetch_ways((51.1, -0.5, 51.2, -0.4))
+
+    self.assertEqual(ways, [{'type': 'way'}])
+    mock_overpass.assert_not_called()
+
+  @patch('surface_enrichment._query_overpass')
+  @patch('surface_enrichment._query_bq_elements')
+  def test_fetch_ways_falls_back_to_overpass_on_bq_error(
+      self, mock_bq, mock_overpass):
+    mock_bq.side_effect = RuntimeError('table not found')
+    mock_overpass.return_value = [{'type': 'way'}]
+
+    ways = app._fetch_ways((51.1, -0.5, 51.2, -0.4))
+
+    self.assertEqual(ways, [{'type': 'way'}])
+    mock_overpass.assert_called_once_with((51.1, -0.5, 51.2, -0.4))
+
+  def test_cell_id_matches_extract_formula(self):
+    # (floor(lng)+180)*1000 + (floor(lat)+90), matching extract_osm_surface.py.
+    self.assertEqual(app._cell_id(51.14, -0.47), 179141)
+    self.assertEqual(app._cell_id(-33.9, 151.2), (151 + 180) * 1000 + (-34 + 90))
+
+  def test_bbox_cells_covers_bbox(self):
+    # Small bbox entirely inside one degree cell.
+    self.assertEqual(app._bbox_cells((51.1, -0.5, 51.2, -0.4)),
+                     [app._cell_id(51, -1)])
+    # Bbox spanning a cell boundary picks up both cells.
+    cells = app._bbox_cells((51.9, -0.5, 52.1, -0.4))
+    self.assertEqual(cells, [app._cell_id(51, -1), app._cell_id(52, -1)])
+
+  def test_parse_wkt_linestring(self):
+    wkt = 'LINESTRING(-0.47 51.14, -0.46 51.15)'
+    self.assertEqual(app._parse_wkt_linestring(wkt),
+                     [(51.14, -0.47), (51.15, -0.46)])
+    self.assertEqual(app._parse_wkt_linestring(None), [])
+    self.assertEqual(app._parse_wkt_linestring('POINT(1 2)'), [])
+
+  def test_query_bq_elements_shapes_overpass_elements(self):
+    row = SimpleNamespace(
+        surface='gravel',
+        wkt='LINESTRING(-0.47 51.14, -0.46 51.15)')
+    client = MagicMock()
+    client.query.return_value.result.return_value = [row]
+
+    elements = app._query_bq_elements((51.1, -0.5, 51.2, -0.4), client=client)
+
+    sql = client.query.call_args[0][0]
+    self.assertIn(f'`{app.BQ_PROJECT_ID}.{app.OSM_SURFACE_TABLE}`', sql)
+    self.assertIn(f'cell IN ({app._cell_id(51, -1)})', sql)
+    self.assertIn('ST_INTERSECTS(ST_GEOGFROMTEXT(wkt)', sql)
+    self.assertEqual(elements, [{
+        'type': 'way',
+        'tags': {'surface': 'gravel'},
+        'geometry': [
+            {'lat': 51.14, 'lon': -0.47},
+            {'lat': 51.15, 'lon': -0.46},
+        ],
+    }])
 
 
 if __name__ == '__main__':
