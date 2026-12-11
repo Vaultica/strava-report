@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -367,6 +368,70 @@ class TestEnrichRouteSurface(unittest.TestCase):
 
     self.assertEqual(mock_requests_get.call_count, 1)
     self.assertEqual(elements, [])
+
+  @patch('surface_enrichment._query_overpass')
+  @patch('surface_enrichment._query_bq_elements')
+  def test_fetch_ways_prefers_bigquery(self, mock_bq, mock_overpass):
+    mock_bq.return_value = [{'type': 'way'}]
+
+    ways = app._fetch_ways((51.1, -0.5, 51.2, -0.4))
+
+    self.assertEqual(ways, [{'type': 'way'}])
+    mock_overpass.assert_not_called()
+
+  @patch('surface_enrichment._query_overpass')
+  @patch('surface_enrichment._query_bq_elements')
+  def test_fetch_ways_falls_back_to_overpass_on_bq_error(
+      self, mock_bq, mock_overpass):
+    mock_bq.side_effect = RuntimeError('table not found')
+    mock_overpass.return_value = [{'type': 'way'}]
+
+    ways = app._fetch_ways((51.1, -0.5, 51.2, -0.4))
+
+    self.assertEqual(ways, [{'type': 'way'}])
+    mock_overpass.assert_called_once_with((51.1, -0.5, 51.2, -0.4))
+
+  def test_cell_id_matches_extract_formula(self):
+    # (floor(lng)+180)*1000 + (floor(lat)+90), matching extract_osm_surface.py.
+    self.assertEqual(app._cell_id(51.14, -0.47), 179141)
+    self.assertEqual(app._cell_id(-33.9, 151.2), (151 + 180) * 1000 + (-34 + 90))
+
+  def test_bbox_cells_covers_bbox(self):
+    # Small bbox entirely inside one degree cell.
+    self.assertEqual(app._bbox_cells((51.1, -0.5, 51.2, -0.4)),
+                     [app._cell_id(51, -1)])
+    # Bbox spanning a cell boundary picks up both cells.
+    cells = app._bbox_cells((51.9, -0.5, 52.1, -0.4))
+    self.assertEqual(cells, [app._cell_id(51, -1), app._cell_id(52, -1)])
+
+  def test_parse_wkt_linestring(self):
+    wkt = 'LINESTRING(-0.47 51.14, -0.46 51.15)'
+    self.assertEqual(app._parse_wkt_linestring(wkt),
+                     [(51.14, -0.47), (51.15, -0.46)])
+    self.assertEqual(app._parse_wkt_linestring(None), [])
+    self.assertEqual(app._parse_wkt_linestring('POINT(1 2)'), [])
+
+  def test_query_bq_elements_shapes_overpass_elements(self):
+    row = SimpleNamespace(
+        surface='gravel',
+        wkt='LINESTRING(-0.47 51.14, -0.46 51.15)')
+    client = MagicMock()
+    client.query.return_value.result.return_value = [row]
+
+    elements = app._query_bq_elements((51.1, -0.5, 51.2, -0.4), client=client)
+
+    sql = client.query.call_args[0][0]
+    self.assertIn(f'`{app.BQ_PROJECT_ID}.{app.OSM_SURFACE_TABLE}`', sql)
+    self.assertIn(f'cell IN ({app._cell_id(51, -1)})', sql)
+    self.assertIn('ST_INTERSECTS(ST_GEOGFROMTEXT(wkt)', sql)
+    self.assertEqual(elements, [{
+        'type': 'way',
+        'tags': {'surface': 'gravel'},
+        'geometry': [
+            {'lat': 51.14, 'lon': -0.47},
+            {'lat': 51.15, 'lon': -0.46},
+        ],
+    }])
 
 
 if __name__ == '__main__':

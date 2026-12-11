@@ -3,13 +3,15 @@
 
 Estimates the share of a route that runs on unpaved (non-tarmac) surfaces by
 matching a decoded route polyline against OpenStreetMap highway ways carrying a
-`surface` tag, fetched from the Overpass API. Used at ingest time by the route
-pipelines; every failure mode degrades to (None, None) so a route load never
-blocks on OSM availability.
+`surface` tag. The primary source is a BigQuery extract of the public
+geo_openstreetmap snapshot (see extract_osm_surface.py); Overpass mirrors are
+the fallback. Used at ingest time by the route pipelines; every failure mode
+degrades to (None, None) so a route load never blocks on OSM availability.
 """
 
 import math
 import os
+import re
 import time
 
 import requests
@@ -28,6 +30,10 @@ OVERPASS_MIN_INTERVAL_S = 1.1
 OVERPASS_TIMEOUT_S = 60
 OVERPASS_RETRIES = 3
 OVERPASS_RETRY_BACKOFF_S = 5
+
+# BigQuery extract built by extract_osm_surface.py; primary way source.
+BQ_PROJECT_ID = os.environ.get('BQ_PROJECT_ID', 'secret-compass-181513')
+OSM_SURFACE_TABLE = os.environ.get('OSM_SURFACE_TABLE', 'strava.osm_surface_lines')
 
 MATCH_TOLERANCE_M = 25
 MAX_SAMPLE_POINTS = 200
@@ -119,6 +125,78 @@ def _retry_delay(response, attempt):
     return max(1, int(retry_after))
   except (TypeError, ValueError):
     return OVERPASS_RETRY_BACKOFF_S * (attempt + 1)
+
+
+def _cell_id(lat, lng):
+  """1-degree grid cell; must match the cell column built by extract_osm_surface.py."""
+  return (int(math.floor(lng)) + 180) * 1000 + int(math.floor(lat)) + 90
+
+
+def _bbox_cells(bbox):
+  """Cell ids covering a (s, w, n, e) bbox."""
+  south, west, north, east = bbox
+  return sorted({
+      _cell_id(lat, lng)
+      for lat in range(math.floor(south), math.floor(north) + 1)
+      for lng in range(math.floor(west), math.floor(east) + 1)
+  })
+
+
+def _parse_wkt_linestring(wkt):
+  """Return [(lat, lng), ...] vertices from a WKT LINESTRING."""
+  match = re.search(r'LINESTRING\s*\(([^)]*)\)', wkt or '')
+  if not match:
+    return []
+  points = []
+  for pair in match.group(1).split(','):
+    coords = pair.split()
+    if len(coords) >= 2:
+      points.append((float(coords[1]), float(coords[0])))
+  return points
+
+
+def _query_bq_elements(bbox, client=None):
+  """Fetch surface ways for a bbox from the BigQuery OSM extract.
+
+  Returns element dicts shaped like Overpass responses so _parse_ways works
+  on both sources. Raises on BigQuery errors; the caller falls back to
+  Overpass. An empty result is returned as-is: ways outside the extract's
+  bounds are genuinely absent there.
+  """
+  from google.cloud import bigquery
+
+  if client is None:
+    client = bigquery.Client(project=BQ_PROJECT_ID)
+  south, west, north, east = bbox
+  cells = ','.join(str(c) for c in _bbox_cells(bbox))
+  polygon = (
+      f'POLYGON(({west} {south}, {east} {south}, {east} {north}, '
+      f'{west} {north}, {west} {south}))'
+  )
+  sql = (
+      f'SELECT surface, wkt FROM `{BQ_PROJECT_ID}.{OSM_SURFACE_TABLE}` '
+      f'WHERE cell IN ({cells}) '
+      f"AND ST_INTERSECTS(ST_GEOGFROMTEXT(wkt), ST_GEOGFROMTEXT('{polygon}'))"
+  )
+  elements = []
+  for row in client.query(sql).result():
+    geometry = _parse_wkt_linestring(row.wkt)
+    if geometry:
+      elements.append({
+          'type': 'way',
+          'tags': {'surface': row.surface},
+          'geometry': [{'lat': lat, 'lon': lng} for lat, lng in geometry],
+      })
+  return elements
+
+
+def _fetch_ways(bbox):
+  """BigQuery extract is primary; Overpass mirrors are the fallback."""
+  try:
+    return _query_bq_elements(bbox)
+  except Exception as e:
+    print(f'BigQuery OSM surface lookup failed ({str(e)[:80]}); falling back to Overpass')
+    return _query_overpass(bbox)
 
 
 def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
@@ -243,13 +321,13 @@ def enrich_route_surface(points):
   """Estimate (surface_class, unpaved_pct) for a decoded route polyline.
 
   Returns (None, None) when the route has too little geometry, OSM coverage
-  around it is too sparse, or the Overpass request fails.
+  around it is too sparse, or both OSM sources fail.
   """
   if not points or len(points) < 2:
     return None, None
   try:
     sample = _downsample(points)
-    ways = _parse_ways(_query_overpass(_bbox(sample)))
+    ways = _parse_ways(_fetch_ways(_bbox(sample)))
     if not ways:
       return None, None
 
