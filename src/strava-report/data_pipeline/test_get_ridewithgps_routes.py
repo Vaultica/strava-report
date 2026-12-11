@@ -89,6 +89,9 @@ class TestGeocodeEnrichment(unittest.TestCase):
     with patch(
         "get_ridewithgps_routes.reverse_geocode",
         return_value=("Dorking", "Surrey", "United Kingdom"),
+    ), patch(
+        "get_ridewithgps_routes.enrich_route_surface",
+        return_value=(None, None),
     ):
       df = app.transform_routes(raw_routes, app.MY_COLS)
 
@@ -220,21 +223,105 @@ class TestFetchRouteDetail(unittest.TestCase):
 class TestExistingRoutes(unittest.TestCase):
 
   @patch("get_ridewithgps_routes.gbq.read_gbq")
-  def test_get_existing_updated_at(self, mock_read):
+  def test_fetch_existing_routes(self, mock_read):
     mock_read.return_value = pd.DataFrame(
-        {"id": [1, 2], "updated_at": ["a", "b"]}
+        {
+            "id": [1, 2],
+            "updated_at": ["2024-01-01", "2024-02-01"],
+            "coords_json": ["[[38.5, -120.2]]", None],
+            "surface": ["mixed", None],
+            "unpaved_pct": [55.0, None],
+        }
     )
 
-    res = app.get_existing_updated_at()
+    res = app.fetch_existing_routes()
 
-    self.assertEqual(res, {"1": "a", "2": "b"})
+    self.assertEqual(set(res), {"1", "2"})
+    self.assertEqual(res["1"]["surface"], "mixed")
+    self.assertTrue(pd.isna(res["2"]["unpaved_pct"]))
 
   @patch(
       "get_ridewithgps_routes.gbq.read_gbq",
       side_effect=RuntimeError("table missing"),
   )
-  def test_get_existing_updated_at_degrades(self, mock_read):
-    self.assertEqual(app.get_existing_updated_at(), {})
+  def test_fetch_existing_routes_degrades(self, mock_read):
+    self.assertEqual(app.fetch_existing_routes(), {})
+
+
+class TestTransformEnrichment(unittest.TestCase):
+
+  def setUp(self):
+    geocoding._geo_cache.clear()
+    geocoder = patch(
+        "get_ridewithgps_routes.reverse_geocode",
+        return_value=("Richmond", "England", "United Kingdom"),
+    )
+    geocoder.start()
+    self.addCleanup(geocoder.stop)
+
+  @patch("get_ridewithgps_routes.enrich_route_surface")
+  def test_enriches_when_rwgps_gives_no_surface(self, mock_enrich):
+    mock_enrich.return_value = ("mixed", 45.0)
+    raw_routes = [{
+        "id": 10,
+        "name": "Unknown Surface",
+        "polyline": "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+    }]
+
+    df = app.transform_routes(raw_routes, app.MY_COLS)
+
+    mock_enrich.assert_called_once()
+    self.assertEqual(df.iloc[0]["surface"], "mixed")
+    self.assertEqual(df.iloc[0]["unpaved_pct"], 45.0)
+
+  @patch("get_ridewithgps_routes.enrich_route_surface")
+  def test_rwgps_surface_wins_over_osm(self, mock_enrich):
+    raw_routes = [{
+        "id": 11,
+        "name": "Planner Route",
+        "surface": "mixed_surfaces",
+        "unpaved_pct": 55,
+        "polyline": "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+    }]
+
+    df = app.transform_routes(raw_routes, app.MY_COLS)
+
+    mock_enrich.assert_not_called()
+    self.assertEqual(df.iloc[0]["surface"], "mixed")
+    self.assertEqual(df.iloc[0]["unpaved_pct"], 55.0)
+
+  @patch("get_ridewithgps_routes.enrich_route_surface")
+  def test_max_enrich_defers_beyond_budget(self, mock_enrich):
+    mock_enrich.return_value = ("mixed", 45.0)
+    raw_routes = [
+        {"id": 20, "name": "First", "polyline": "_p~iF~ps|U"},
+        {"id": 21, "name": "Second", "polyline": "_p~iF~ps|U"},
+    ]
+
+    df = app.transform_routes(raw_routes, app.MY_COLS, max_enrich=1)
+
+    mock_enrich.assert_called_once()
+    self.assertEqual(df.iloc[0]["surface"], "mixed")
+    self.assertTrue(pd.isna(df.iloc[1]["surface"]))
+    self.assertTrue(pd.isna(df.iloc[1]["unpaved_pct"]))
+
+  def test_stored_coords_reuse(self):
+    raw_routes = [{
+        "id": 30,
+        "name": "Stored",
+        "_coords": "[[38.5, -120.2], [40.7, -120.95]]",
+    }]
+
+    df = app.transform_routes(raw_routes, app.MY_COLS, max_enrich=0)
+
+    first = df.iloc[0]
+    self.assertEqual(first["start_lat"], 38.5)
+    self.assertEqual(first["start_lng"], -120.2)
+    self.assertEqual(
+        json.loads(first["coords_json"]),
+        [[38.5, -120.2], [40.7, -120.95]],
+    )
+    self.assertTrue(pd.isna(first["polyline"]))
 
 
 class TestMainFlow(unittest.TestCase):
@@ -251,7 +338,7 @@ class TestMainFlow(unittest.TestCase):
   @patch("get_ridewithgps_routes.transform_routes")
   @patch("get_ridewithgps_routes.fetch_route_detail")
   @patch("get_ridewithgps_routes.fetch_route_polyline")
-  @patch("get_ridewithgps_routes.get_existing_updated_at")
+  @patch("get_ridewithgps_routes.fetch_existing_routes")
   @patch("get_ridewithgps_routes.fetch_routes_summary")
   @patch("get_ridewithgps_routes.get_secret")
   @patch("get_ridewithgps_routes.parse_arguments")
@@ -267,7 +354,8 @@ class TestMainFlow(unittest.TestCase):
       mock_load,
       mock_sleep,
   ):
-    mock_parse.return_value = MagicMock(num_routes=100)
+    mock_parse.return_value = MagicMock(
+        num_routes=100, replace=False, max_enrich=20)
     mock_secret.return_value = {"api_key": "k", "auth_token": "t"}
     mock_summary.return_value = [{"id": 1, "updated_at": "2024-01-01"}]
     mock_existing.return_value = {}
@@ -288,7 +376,7 @@ class TestMainFlow(unittest.TestCase):
   @patch("get_ridewithgps_routes.transform_routes")
   @patch("get_ridewithgps_routes.fetch_route_detail")
   @patch("get_ridewithgps_routes.fetch_route_polyline")
-  @patch("get_ridewithgps_routes.get_existing_updated_at")
+  @patch("get_ridewithgps_routes.fetch_existing_routes")
   @patch("get_ridewithgps_routes.fetch_routes_summary")
   @patch("get_ridewithgps_routes.get_secret")
   @patch("get_ridewithgps_routes.parse_arguments")
@@ -304,13 +392,21 @@ class TestMainFlow(unittest.TestCase):
       mock_load,
       mock_sleep,
   ):
-    mock_parse.return_value = MagicMock(num_routes=100)
+    mock_parse.return_value = MagicMock(
+        num_routes=100, replace=False, max_enrich=20)
     mock_secret.return_value = {"api_key": "k", "auth_token": "t"}
     mock_summary.return_value = [
         {"id": 1, "updated_at": "2024-01-01"},
         {"id": 2, "updated_at": "2024-02-01"},
     ]
-    mock_existing.return_value = {"1": "2024-01-01"}
+    mock_existing.return_value = {
+        "1": {
+            "updated_at": pd.Timestamp("2024-01-01", tz="UTC"),
+            "coords_json": "[[38.5, -120.2]]",
+            "surface": "mixed",
+            "unpaved_pct": 55.0,
+        },
+    }
     mock_polyline.return_value = "_p~iF~ps|U"
     mock_detail.return_value = {}
 
@@ -327,7 +423,52 @@ class TestMainFlow(unittest.TestCase):
   @patch("get_ridewithgps_routes.transform_routes")
   @patch("get_ridewithgps_routes.fetch_route_detail")
   @patch("get_ridewithgps_routes.fetch_route_polyline")
-  @patch("get_ridewithgps_routes.get_existing_updated_at")
+  @patch("get_ridewithgps_routes.fetch_existing_routes")
+  @patch("get_ridewithgps_routes.fetch_routes_summary")
+  @patch("get_ridewithgps_routes.get_secret")
+  @patch("get_ridewithgps_routes.parse_arguments")
+  def test_main_reenriches_unchanged_route_from_stored_coords(
+      self,
+      mock_parse,
+      mock_secret,
+      mock_summary,
+      mock_existing,
+      mock_polyline,
+      mock_detail,
+      mock_transform,
+      mock_load,
+      mock_sleep,
+  ):
+    mock_parse.return_value = MagicMock(
+        num_routes=100, replace=False, max_enrich=20)
+    mock_secret.return_value = {"api_key": "k", "auth_token": "t"}
+    mock_summary.return_value = [{"id": 1, "updated_at": "2024-01-01"}]
+    mock_existing.return_value = {
+        "1": {
+            "updated_at": pd.Timestamp("2024-01-01", tz="UTC"),
+            "coords_json": "[[38.5, -120.2], [40.7, -120.95]]",
+            "surface": None,
+            "unpaved_pct": None,
+        },
+    }
+
+    app.main()
+
+    # Unchanged route with NULL surface: no API calls, stored coords reused.
+    mock_polyline.assert_not_called()
+    mock_detail.assert_not_called()
+    route_arg = mock_transform.call_args.args[0][0]
+    self.assertEqual(
+        route_arg["_coords"], "[[38.5, -120.2], [40.7, -120.95]]")
+    self.assertEqual(
+        mock_transform.call_args.kwargs["max_enrich"], 20)
+
+  @patch("get_ridewithgps_routes.time.sleep")
+  @patch("get_ridewithgps_routes.load_to_bigquery")
+  @patch("get_ridewithgps_routes.transform_routes")
+  @patch("get_ridewithgps_routes.fetch_route_detail")
+  @patch("get_ridewithgps_routes.fetch_route_polyline")
+  @patch("get_ridewithgps_routes.fetch_existing_routes")
   @patch("get_ridewithgps_routes.fetch_routes_summary")
   @patch("get_ridewithgps_routes.get_secret")
   @patch("get_ridewithgps_routes.parse_arguments")
@@ -343,7 +484,8 @@ class TestMainFlow(unittest.TestCase):
       mock_load,
       mock_sleep,
   ):
-    mock_parse.return_value = MagicMock(num_routes=100)
+    mock_parse.return_value = MagicMock(
+        num_routes=100, replace=False, max_enrich=20)
     mock_secret.return_value = {"api_key": "k", "auth_token": "t"}
     mock_summary.return_value = [{"id": 1, "updated_at": "2024-01-01"}]
     mock_existing.return_value = {}
