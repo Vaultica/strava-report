@@ -17,6 +17,7 @@ import requests
 
 from geocoding import reverse_geocode
 from strava_auth import PROJECT_ID, get_secret
+from surface_enrichment import enrich_route_surface
 
 # --- CONFIGURATION & CONSTANTS ---
 DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.rwgps_routes')
@@ -93,6 +94,17 @@ def parse_arguments():
       type=int,
       default=None,
       help='Maximum number of routes to fetch (default: all)',
+  )
+  parser.add_argument(
+      '--replace',
+      action='store_true',
+      help='Re-fetch and re-enrich every route, ignoring prior results',
+  )
+  parser.add_argument(
+      '--max-enrich',
+      type=int,
+      default=20,
+      help='Maximum OSM surface enrichments per run (default: %(default)s)',
   )
   args, _ = parser.parse_known_args()
   return args
@@ -209,25 +221,44 @@ def decode_route_points(polyline_str):
     return []
 
 
-def get_existing_updated_at(table=DESTINATION_TABLE, project_id=PROJECT_ID):
-  """Return {id: updated_at} for rows already landed, {} when unavailable."""
+def fetch_existing_routes(table=DESTINATION_TABLE, project_id=PROJECT_ID):
+  """Return {id: {updated_at, coords_json, surface, unpaved_pct}} for landed rows.
+
+  Lets unchanged routes skip the RWGPS API entirely, and lets stored-NULL
+  routes be re-enriched from their stored coordinates instead of re-fetching
+  the polyline. Degrades to {} so a BigQuery hiccup never blocks ingest.
+  """
   try:
     existing = gbq.read_gbq(
-        f'SELECT id, updated_at FROM {table}', project_id=project_id
+        f'SELECT id, updated_at, coords_json, surface, unpaved_pct FROM {table}',
+        project_id=project_id,
     )
-    return dict(zip(existing['id'].astype(str), existing['updated_at']))
+    return {str(row['id']): row.to_dict() for _, row in existing.iterrows()}
   except Exception as exc:
     print(f'Could not read existing rows from {table}: {exc}')
     return {}
 
 
-def transform_routes(routes_raw, selected_columns):
-  """Transform raw RWGPS route JSON into a DataFrame matching the schema."""
+def transform_routes(routes_raw, selected_columns, max_enrich=None):
+  """Transform raw RWGPS route JSON into a DataFrame matching the schema.
+
+  RWGPS-provided surface wins when present; otherwise `max_enrich` bounds
+  the number of fresh OSM surface enrichments per run and routes past the
+  cap land with NULL surface fields, retried on a later run. None means
+  unlimited (used by --replace).
+  """
   fetched_at = pd.Timestamp.now('UTC')
   data = []
-  for route in routes_raw:
+  enriched = 0
+  deferred = 0
+  budget = max_enrich
+  total = len(routes_raw)
+  for i, route in enumerate(routes_raw):
     polyline_str = route.get('polyline') or None
     points = decode_route_points(polyline_str)
+    if not points and route.get('_coords') is not None:
+      # Stored geometry from BigQuery for unchanged-but-unenriched routes.
+      points = [tuple(p) for p in json.loads(route['_coords'])]
     start_lat = points[0][0] if points else None
     start_lng = points[0][1] if points else None
     coords_json = (
@@ -241,16 +272,32 @@ def transform_routes(routes_raw, selected_columns):
     if isinstance(raw_type, dict):
       raw_type = raw_type.get('name')
 
+    surface = RWGPS_SURFACE_CLASS_MAP.get(route.get('surface'))
     unpaved_pct = route.get('unpaved_pct')
     if unpaved_pct is not None and float(unpaved_pct) < 0:
       unpaved_pct = None
+    if surface is None and unpaved_pct is None:
+      if budget is None or budget > 0:
+        surface, unpaved_pct = enrich_route_surface(points)
+        if budget is not None:
+          budget -= 1
+        enriched += 1
+      else:
+        deferred += 1
+
+    if (i + 1) % 10 == 0 or i + 1 == total:
+      print(
+          f'Route {i + 1}/{total} processed '
+          f'({enriched} enriched, {deferred} deferred).',
+          flush=True,
+      )
 
     row = {
         'id': str(route.get('id')),
         'name': route.get('name'),
         'description': route.get('description'),
         'type': str(raw_type) if raw_type is not None else None,
-        'surface': RWGPS_SURFACE_CLASS_MAP.get(route.get('surface')),
+        'surface': surface,
         'unpaved_pct': (
             float(unpaved_pct) if unpaved_pct is not None else None
         ),
@@ -279,6 +326,10 @@ def transform_routes(routes_raw, selected_columns):
     }
     data.append([row[col] for col in selected_columns])
 
+  print(
+      f'Enrichment: {enriched} routes enriched fresh, '
+      f'{deferred} deferred to a later run.'
+  )
   return pd.DataFrame(data, columns=selected_columns)
 
 
@@ -311,12 +362,30 @@ def main():
     print('No RideWithGPS routes returned.')
     return
 
-  existing = get_existing_updated_at()
+  existing = fetch_existing_routes()
   routes_raw = []
-  for summary in summaries:
+  reused = 0
+  total = len(summaries)
+  for i, summary in enumerate(summaries):
     route_id = str(summary.get('id'))
-    if route_id in existing and existing[route_id] == summary.get('updated_at'):
-      continue
+    prior = existing.get(route_id)
+    # Compare as timestamps: BigQuery returns pandas Timestamps while the
+    # API returns ISO strings, and a raw == comparison never matches.
+    unchanged = (
+        prior is not None
+        and pd.to_datetime(prior.get('updated_at'), utc=True, errors='coerce')
+            == pd.to_datetime(summary.get('updated_at'), utc=True, errors='coerce')
+    )
+    if unchanged and not args.replace:
+      if pd.notna(prior.get('surface')) or pd.notna(prior.get('unpaved_pct')):
+        reused += 1
+        continue
+      # Unchanged but never enriched: reuse the stored geometry instead of
+      # re-downloading the polyline so the OSM enrichment can heal it.
+      if pd.notna(prior.get('coords_json')):
+        summary['_coords'] = prior['coords_json']
+        routes_raw.append(summary)
+        continue
     summary['polyline'] = fetch_route_polyline(credentials, route_id)
     detail = fetch_route_detail(credentials, route_id)
     for field in ('surface', 'unpaved_pct'):
@@ -325,11 +394,16 @@ def main():
     routes_raw.append(summary)
     time.sleep(FETCH_MIN_INTERVAL_S)
 
+  if reused:
+    print(f'{reused}/{total} routes unchanged with surface data; skipped.')
   if not routes_raw:
     print('All RideWithGPS routes are already up to date.')
     return
 
-  df = transform_routes(routes_raw, MY_COLS)
+  df = transform_routes(
+      routes_raw, MY_COLS,
+      max_enrich=None if args.replace else args.max_enrich,
+  )
   load_to_bigquery(df)
 
 

@@ -37,6 +37,9 @@ OVERPASS_RETRY_BACKOFF_S = 5
 BQ_PROJECT_ID = os.environ.get('BQ_PROJECT_ID', 'secret-compass-181513')
 OSM_SURFACE_TABLE = os.environ.get('OSM_SURFACE_TABLE', 'strava_osm.osm_surface_lines')
 
+# Parsed ways per 1-degree cell; lives for one process run (one ingest).
+_CELL_WAYS_CACHE = {}
+
 MATCH_TOLERANCE_M = 25
 MAX_SAMPLE_POINTS = 200
 MIN_ATTRIBUTED_SHARE = 0.4
@@ -157,48 +160,47 @@ def _parse_wkt_linestring(wkt):
   return points
 
 
-def _query_bq_elements(bbox, client=None):
-  """Fetch surface ways for a bbox from the BigQuery OSM extract.
+def _cache_cell_ways(cells, client=None):
+  """Query the extract for the given cells and fill the per-cell cache.
 
-  Returns element dicts shaped like Overpass responses so _parse_ways works
-  on both sources. Raises on BigQuery errors; the caller falls back to
-  Overpass. An empty result is returned as-is: ways outside the extract's
-  bounds are genuinely absent there.
+  Cells with no ways are cached as empty so they are not re-queried.
   """
   from google.cloud import bigquery
 
   if client is None:
     client = bigquery.Client(project=BQ_PROJECT_ID)
-  south, west, north, east = bbox
-  cells = ','.join(str(c) for c in _bbox_cells(bbox))
-  polygon = (
-      f'POLYGON(({west} {south}, {east} {south}, {east} {north}, '
-      f'{west} {north}, {west} {south}))'
-  )
+  cell_list = ','.join(str(c) for c in cells)
   sql = (
-      f'SELECT surface, wkt FROM `{BQ_PROJECT_ID}.{OSM_SURFACE_TABLE}` '
-      f'WHERE cell IN ({cells}) '
-      f"AND ST_INTERSECTS(ST_GEOGFROMTEXT(wkt), ST_GEOGFROMTEXT('{polygon}'))"
+      f'SELECT cell, surface, wkt FROM `{BQ_PROJECT_ID}.{OSM_SURFACE_TABLE}` '
+      f'WHERE cell IN ({cell_list})'
   )
-  elements = []
+  for cell in cells:
+    _CELL_WAYS_CACHE.setdefault(cell, [])
   for row in client.query(sql).result():
     geometry = _parse_wkt_linestring(row.wkt)
     if geometry:
-      elements.append({
-          'type': 'way',
-          'tags': {'surface': row.surface},
-          'geometry': [{'lat': lat, 'lon': lng} for lat, lng in geometry],
-      })
-  return elements
+      _CELL_WAYS_CACHE[row.cell].append((row.surface, geometry))
 
 
 def _fetch_ways(bbox):
-  """BigQuery extract is primary; Overpass mirrors are the fallback."""
+  """Return parsed ways [(surface, [(lat, lng), ...]), ...] for a bbox.
+
+  BigQuery extract is primary, cached per 1-degree cell for the process run
+  so routes sharing an area query each cell once; Overpass mirrors are the
+  fallback.
+  """
   try:
-    return _query_bq_elements(bbox)
+    cells = _bbox_cells(bbox)
+    missing = [c for c in cells if c not in _CELL_WAYS_CACHE]
+    if missing:
+      _cache_cell_ways(missing)
+    ways = []
+    for cell in cells:
+      ways.extend(_CELL_WAYS_CACHE[cell])
+    return ways
   except Exception as e:
     print(f'BigQuery OSM surface lookup failed ({str(e)[:80]}); falling back to Overpass')
-    return _query_overpass(bbox)
+    return _parse_ways(_query_overpass(bbox))
 
 
 def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
@@ -329,7 +331,7 @@ def enrich_route_surface(points):
     return None, None
   try:
     sample = _downsample(points)
-    ways = _parse_ways(_fetch_ways(_bbox(sample)))
+    ways = _fetch_ways(_bbox(sample))
     if not ways:
       return None, None
 
