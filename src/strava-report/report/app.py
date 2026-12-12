@@ -449,12 +449,12 @@ ROUTES_TEMPLATE = """
                 </select>
             </div>
             <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Target Distance (km, ±20%): <span id="distVal">{{ selected_dist_km }}</span></label>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Target Distance (km, ±20%): <span id="distVal">{{ 'Any' if selected_dist_km|int == 0 else selected_dist_km }}</span></label>
                 <input type="range" name="dist_km" id="distSlider" min="0" max="200" step="5" value="{{ selected_dist_km }}"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
             <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Max Elevation (m): <span id="elevVal">{{ selected_max_elev }}</span></label>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Max Elevation (m): <span id="elevVal">{{ 'Any' if selected_max_elev|int == 0 else selected_max_elev }}</span></label>
                 <input type="range" name="max_elev" id="elevSlider" min="0" max="3000" step="100" value="{{ selected_max_elev }}"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
@@ -751,12 +751,12 @@ ROUTES_TEMPLATE = """
         });
         document.getElementById('distSlider').addEventListener('input', e => {
             state.dist = Number(e.target.value);
-            document.getElementById('distVal').innerText = e.target.value;
+            document.getElementById('distVal').innerText = state.dist > 0 ? e.target.value : 'Any';
             applyFilters();
         });
         document.getElementById('elevSlider').addEventListener('input', e => {
             state.maxElev = Number(e.target.value);
-            document.getElementById('elevVal').innerText = e.target.value;
+            document.getElementById('elevVal').innerText = state.maxElev > 0 ? e.target.value : 'Any';
             applyFilters();
         });
         document.getElementById('showMoreBtn').addEventListener('click', () => {
