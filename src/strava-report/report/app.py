@@ -411,7 +411,7 @@ ROUTES_TEMPLATE = """
             {% if geo_name %}
             <div class="bg-gray-800 p-5 rounded-xl border border-orange-500/50 shadow md:col-span-3">
                 <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Location Matches</p>
-                <p class="text-lg font-semibold mt-1 text-gray-200">Routes within {{ radius_km }} km of "{{ geo_name }}"</p>
+                <p class="text-lg font-semibold mt-1 text-gray-200">Routes in or within {{ radius_km }} km of "{{ geo_name }}"</p>
             </div>
             {% endif %}
         </div>
@@ -724,6 +724,38 @@ def polyline_to_svg_points(polyline_str, width=200, height=140, pad=8):
     )
 
 
+PLACE_ALIASES = {
+    "uk": "united kingdom",
+    "britain": "united kingdom",
+    "great britain": "united kingdom",
+    "holland": "netherlands",
+}
+
+
+def normalize_place_query(query):
+    return PLACE_ALIASES.get(query.strip().lower(), query.strip().lower())
+
+
+def area_wkt_from_bbox(bbox):
+    """Turn a Nominatim boundingbox [south, north, west, east] into a polygon WKT.
+
+    Returns None for missing or degenerate boxes so callers can fall back to a
+    point match.
+    """
+    try:
+        south, north, west, east = (float(v) for v in bbox)
+    except (TypeError, ValueError):
+        return None
+    if east <= west or north <= south:
+        return None
+    if east - west < 1e-5 or north - south < 1e-5:
+        return None
+    return (
+        f"POLYGON(({west} {south}, {east} {south}, "
+        f"{east} {north}, {west} {north}, {west} {south}))"
+    )
+
+
 @lru_cache(maxsize=256)
 def geocode_place(query):
     try:
@@ -743,6 +775,7 @@ def geocode_place(query):
                 float(data[0]["lat"]),
                 float(data[0]["lon"]),
                 data[0].get("display_name", ""),
+                data[0].get("boundingbox"),
             )
     except (requests.RequestException, ValueError, KeyError):
         pass
@@ -959,32 +992,46 @@ def routes():
         query_params.append(bigquery.ScalarQueryParameter("min_elevation", "FLOAT", float(selected_min_elevation)))
 
     geo = geocode_place(selected_q) if selected_q else None
+    place_term = normalize_place_query(selected_q) if selected_q else ""
+    area_wkt = area_wkt_from_bbox(geo[3]) if geo else None
     if selected_q:
         text_clause = (
             "(REGEXP_CONTAINS(LOWER(name), @pattern) "
             "OR REGEXP_CONTAINS(LOWER(COALESCE(description, '')), @pattern) "
-            "OR LOWER(COALESCE(city, '')) LIKE @place_like)"
+            "OR LOWER(COALESCE(city, '')) LIKE @place_like "
+            "OR LOWER(COALESCE(state, '')) LIKE @place_like "
+            "OR LOWER(COALESCE(country, '')) LIKE @place_like)"
         )
         if geo:
-            where_clauses.append(
-                f"({text_clause} OR ST_DWITHIN(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat), @radius_m))"
+            if area_wkt:
+                geo_clause = "ST_DWITHIN(route_geog, ST_GEOGFROMTEXT(@geo_area), @radius_m)"
+                query_params.append(
+                    bigquery.ScalarQueryParameter("geo_area", "STRING", area_wkt)
+                )
+            else:
+                geo_clause = "ST_DWITHIN(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat), @radius_m)"
+                query_params.extend([
+                    bigquery.ScalarQueryParameter("geo_lat", "FLOAT64", geo[0]),
+                    bigquery.ScalarQueryParameter("geo_lng", "FLOAT64", geo[1]),
+                ])
+            where_clauses.append(f"({text_clause} OR {geo_clause})")
+            distance_geo = (
+                "ST_GEOGFROMTEXT(@geo_area)" if area_wkt else "ST_GEOGPOINT(@geo_lng, @geo_lat)"
             )
-            query_params.extend([
-                bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
-                bigquery.ScalarQueryParameter("place_like", "STRING", f"%{selected_q.lower()}%"),
-                bigquery.ScalarQueryParameter("geo_lat", "FLOAT64", geo[0]),
-                bigquery.ScalarQueryParameter("geo_lng", "FLOAT64", geo[1]),
-                bigquery.ScalarQueryParameter("radius_m", "FLOAT64", radius_km * 1000),
-            ])
         else:
             where_clauses.append(text_clause)
-            query_params.extend([
-                bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
-                bigquery.ScalarQueryParameter("place_like", "STRING", f"%{selected_q.lower()}%"),
-            ])
+            distance_geo = None
+        query_params.extend([
+            bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
+            bigquery.ScalarQueryParameter("place_like", "STRING", f"%{place_term}%"),
+        ])
+        if geo:
+            query_params.append(
+                bigquery.ScalarQueryParameter("radius_m", "FLOAT64", radius_km * 1000)
+            )
 
     where_sql = " AND ".join(where_clauses)
-    distance_select = ", ST_DISTANCE(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat)) AS distance_m" if geo else ""
+    distance_select = f", ST_DISTANCE(route_geog, {distance_geo}) AS distance_m" if geo else ""
     order_sql = "distance_m ASC, updated_at DESC" if geo else "updated_at DESC"
 
     count_query = f"""
