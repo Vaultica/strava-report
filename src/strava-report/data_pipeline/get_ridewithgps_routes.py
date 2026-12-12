@@ -334,16 +334,17 @@ def transform_routes(routes_raw, selected_columns, max_enrich=None):
 
 
 def load_to_bigquery(
-    df, project_id=PROJECT_ID, table=DESTINATION_TABLE, schema=TABLE_SCHEMA
+    df, project_id=PROJECT_ID, table=DESTINATION_TABLE, schema=TABLE_SCHEMA,
+    replace=False
 ):
-  """Append DataFrame records to the target BigQuery table."""
+  """Append DataFrame records to the target BigQuery table, or replace it."""
   print(f'Loading {len(df)} RideWithGPS routes to BigQuery ({table})...')
   gbq.to_gbq(
       df,
       destination_table=table,
       project_id=project_id,
       table_schema=schema,
-      if_exists='append',
+      if_exists='replace' if replace else 'append',
   )
   print(f'Successfully loaded {len(df)} RideWithGPS routes to BigQuery.')
 
@@ -404,7 +405,7 @@ def main():
       routes_raw, MY_COLS,
       max_enrich=None if args.replace else args.max_enrich,
   )
-  load_to_bigquery(df)
+  load_to_bigquery(df, replace=args.replace)
 
 
 if __name__ == '__main__':
