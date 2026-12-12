@@ -449,14 +449,14 @@ ROUTES_TEMPLATE = """
                 </select>
             </div>
             <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Min Distance (km): <span id="distVal">{{ selected_min_dist }}</span></label>
-                <input type="range" name="min_dist" min="0" max="200" step="5" value="{{ selected_min_dist }}"
+                <label class="block text-xs font-medium text-gray-400 mb-1">Target Distance (km, ±20%): <span id="distVal">{{ selected_dist_km }}</span></label>
+                <input type="range" name="dist_km" min="0" max="200" step="5" value="{{ selected_dist_km }}"
                        oninput="document.getElementById('distVal').innerText=this.value"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
             <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Min Elevation (m): <span id="elevVal">{{ selected_min_elevation }}</span></label>
-                <input type="range" name="min_elevation" min="0" max="3000" step="100" value="{{ selected_min_elevation }}"
+                <label class="block text-xs font-medium text-gray-400 mb-1">Max Elevation (m): <span id="elevVal">{{ selected_max_elev }}</span></label>
+                <input type="range" name="max_elev" min="0" max="3000" step="100" value="{{ selected_max_elev }}"
                        oninput="document.getElementById('elevVal').innerText=this.value"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
@@ -552,11 +552,11 @@ ROUTES_TEMPLATE = """
                 <span>Showing page {{ page }} of {{ total_pages }} ({{ total_routes }} routes)</span>
                 <div class="flex gap-2">
                     {% if page > 1 %}
-                    <a href="?q={{ selected_q }}&source={{ selected_source }}&surface={{ selected_surface }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page - 1 }}"
+                    <a href="?q={{ selected_q }}&source={{ selected_source }}&surface={{ selected_surface }}&radius_km={{ radius_km }}&dist_km={{ selected_dist_km }}&max_elev={{ selected_max_elev }}&page={{ page - 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Previous</a>
                     {% endif %}
                     {% if page < total_pages %}
-                    <a href="?q={{ selected_q }}&source={{ selected_source }}&surface={{ selected_surface }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page + 1 }}"
+                    <a href="?q={{ selected_q }}&source={{ selected_source }}&surface={{ selected_surface }}&radius_km={{ radius_km }}&dist_km={{ selected_dist_km }}&max_elev={{ selected_max_elev }}&page={{ page + 1 }}"
                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Next</a>
                     {% endif %}
                 </div>
@@ -951,8 +951,8 @@ def index():
 def routes():
     selected_q = request.args.get("q", "").strip()
     radius_km = int(request.args.get("radius_km", "25"))
-    selected_min_dist = request.args.get("min_dist", "0")
-    selected_min_elevation = request.args.get("min_elevation", "0")
+    selected_dist_km = request.args.get("dist_km", "0")
+    selected_max_elev = request.args.get("max_elev", "0")
     selected_source = request.args.get("source", "")
     if selected_source not in ("", "strava", "rwgps"):
         selected_source = ""
@@ -983,13 +983,18 @@ def routes():
         )
         query_params.append(bigquery.ScalarQueryParameter("unpaved_pct", "FLOAT64", 70.0))
 
-    if selected_min_dist and float(selected_min_dist) > 0:
-        where_clauses.append("distance_km >= @min_dist")
-        query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
+    distance_target_km = 0.0
+    if selected_dist_km and float(selected_dist_km) > 0:
+        distance_target_km = float(selected_dist_km)
+        where_clauses.append("distance_km BETWEEN @dist_min AND @dist_max")
+        query_params.extend([
+            bigquery.ScalarQueryParameter("dist_min", "FLOAT", round(distance_target_km * 0.8, 1)),
+            bigquery.ScalarQueryParameter("dist_max", "FLOAT", round(distance_target_km * 1.2, 1)),
+        ])
 
-    if selected_min_elevation and float(selected_min_elevation) > 0:
-        where_clauses.append("elevation_gain >= @min_elevation")
-        query_params.append(bigquery.ScalarQueryParameter("min_elevation", "FLOAT", float(selected_min_elevation)))
+    if selected_max_elev and float(selected_max_elev) > 0:
+        where_clauses.append("elevation_gain <= @max_elev")
+        query_params.append(bigquery.ScalarQueryParameter("max_elev", "FLOAT", float(selected_max_elev)))
 
     geo = geocode_place(selected_q) if selected_q else None
     place_term = normalize_place_query(selected_q) if selected_q else ""
@@ -1030,9 +1035,19 @@ def routes():
                 bigquery.ScalarQueryParameter("radius_m", "FLOAT64", radius_km * 1000)
             )
 
+    if distance_target_km > 0:
+        query_params.append(
+            bigquery.ScalarQueryParameter("dist_target", "FLOAT", distance_target_km)
+        )
+
     where_sql = " AND ".join(where_clauses)
     distance_select = f", ST_DISTANCE(route_geog, {distance_geo}) AS distance_m" if geo else ""
-    order_sql = "distance_m ASC, updated_at DESC" if geo else "updated_at DESC"
+    if distance_target_km > 0:
+        order_sql = "ABS(distance_km - @dist_target) ASC, updated_at DESC"
+    elif geo:
+        order_sql = "distance_m ASC, updated_at DESC"
+    else:
+        order_sql = "updated_at DESC"
 
     count_query = f"""
         SELECT COUNT(*) AS total_count
@@ -1085,8 +1100,8 @@ def routes():
         total_routes=total_routes,
         selected_q=selected_q,
         radius_km=radius_km,
-        selected_min_dist=selected_min_dist,
-        selected_min_elevation=selected_min_elevation,
+        selected_dist_km=selected_dist_km,
+        selected_max_elev=selected_max_elev,
         selected_source=selected_source,
         selected_surface=selected_surface,
         geo_name=geo[2] if geo else None,
