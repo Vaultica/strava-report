@@ -792,7 +792,10 @@ ROUTES_TEMPLATE = """
                 renderElevationChart(sampled, elevations, elevGain, { fullPoints: points, step, surfaces });
             } catch (e) {
                 if (token !== elevToken) return;
-                chartBox.innerHTML = '<p class="text-xs text-gray-500 text-center pt-10">Elevation profile unavailable right now.</p>';
+                // Surface the underlying cause so failures are diagnosable
+                // (API error vs network block vs a rendering bug).
+                console.error('Elevation profile failed:', e);
+                chartBox.innerHTML = `<p class="text-xs text-gray-500 text-center pt-10">Elevation profile unavailable right now. <span class="text-gray-600">(${esc(String(e && e.message || e))})</span></p>`;
             }
         }
 
