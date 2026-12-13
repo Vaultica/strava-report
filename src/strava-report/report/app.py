@@ -848,9 +848,15 @@ ROUTES_TEMPLATE = """
                 `<div class="font-mono">${(elevSeries.dists[i] / 1000).toFixed(2)} km · ${Math.round(elevSeries.elevations[i])} m</div>` +
                 (grade !== null ? `<div class="font-mono">${grade.toFixed(1)}%</div>` : '') +
                 (surf ? `<div class="text-gray-300">${esc(surf)}</div>` : '');
-            const box = tip.parentElement.getBoundingClientRect();
-            tip.style.left = Math.min(Math.max(clientX - box.left, 48), box.width - 48) + 'px';
+            // Sit to the LEFT of the pointer so the tooltip never covers the
+            // selected point on the profile (e.g. a climb's summit); flip to
+            // the right only when there is no room near the left edge.
             tip.classList.remove('hidden');
+            const box = tip.parentElement.getBoundingClientRect();
+            const cursorX = clientX - box.left;
+            let left = cursorX - tip.offsetWidth - 10;
+            if (left < 2) left = cursorX + 10;
+            tip.style.left = Math.max(2, Math.min(left, box.width - tip.offsetWidth - 2)) + 'px';
         }
 
         function renderElevationChart(points, elevations, elevGain, meta) {
@@ -900,7 +906,7 @@ ROUTES_TEMPLATE = """
                 <div class="flex justify-between text-[10px] text-gray-500 font-mono px-0.5">
                     <span>${minE} m</span><span>${(totalDist / 1000).toFixed(1)} km</span><span>${maxE} m</span>
                 </div>
-                <div id="elevTip" class="hidden absolute -top-1 z-10 -translate-x-1/2 bg-gray-900/95 border border-gray-600 rounded px-2 py-1 text-[10px] text-gray-100 text-center pointer-events-none whitespace-nowrap"></div>`;
+                <div id="elevTip" class="hidden absolute -top-1 z-10 bg-gray-900/95 border border-gray-600 rounded px-2 py-1 text-[10px] text-gray-100 text-center pointer-events-none whitespace-nowrap"></div>`;
             document.getElementById('elevStats').innerText =
                 `↑ ${Math.round(parseFloat(elevGain) || maxE - minE)} m gain · ${minE}–${maxE} m`;
             elevSeries = {
