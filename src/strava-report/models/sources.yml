@@ -8,6 +8,7 @@ sources:
       - name: new_activities
       - name: new_routes
       - name: rwgps_routes
+      - name: komoot_routes
 
   - name: osm
     database: bigquery-public-data

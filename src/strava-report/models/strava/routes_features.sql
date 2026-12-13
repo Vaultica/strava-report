@@ -64,10 +64,43 @@ with strava_raw as (
   qualify row_number() over (partition by id order by fetched_at desc) = 1
 )
 
+-- Komoot side (planned tours from get_komoot_routes.py; surface/unpaved_pct
+-- are distance-weighted from Komoot's own per-segment `sb#*` data at ingest)
+, komoot_raw as (
+  select
+    'komoot'                 as source,
+    concat('komoot:', id)    as route_key,
+    id                       as id,
+    name,
+    description,
+    type,
+    cast(null as int64)      as sub_type,
+    surface,
+    case when cast(unpaved_pct as float64) >= 0
+      then cast(unpaved_pct as float64) end as source_unpaved_pct,
+    round(distance/1000, 1)  as distance_km,
+    round(elevation_gain, 0) as elevation_gain,
+    polyline,
+    coords_json,
+    start_lat,
+    start_lng,
+    city,
+    state,
+    country,
+    private,
+    created_at,
+    updated_at
+  from {{ source('strava', 'komoot_routes') }}
+
+  qualify row_number() over (partition by id order by fetched_at desc) = 1
+)
+
 , source_data as (
   select * from strava_raw
   union all
   select * from rwgps_raw
+  union all
+  select * from komoot_raw
 
   {% if is_incremental() %}
     where updated_at >= timestamp_sub(current_timestamp(), interval {{ var('routes_lookback_days', 90) }} day)
@@ -80,9 +113,10 @@ with strava_raw as (
     -- Per-source deep link so the app does not hardcode platform URLs
     case source
       when 'rwgps' then concat('https://ridewithgps.com/routes/', id)
+      when 'komoot' then concat('https://www.komoot.com/tour/', id)
       else concat('https://www.strava.com/routes/', id)
     end as external_url,
-    -- Normalised display type across platforms (strava: int, rwgps: string)
+    -- Normalised display type across platforms (strava: int, others: string)
     case
       when source = 'strava' then
         case cast(type as int64)
@@ -90,11 +124,14 @@ with strava_raw as (
           when 2 then 'Run'
           else 'Route'
         end
-      when source = 'rwgps' then
+      when source in ('rwgps', 'komoot') then
         case lower(coalesce(type, ''))
           when 'ride' then 'Ride'
           when 'run' then 'Run'
           when 'hike' then 'Hike'
+          when 'racebike' then 'Road'
+          when 'mtb' then 'MTB'
+          when 'touringbicycle' then 'Touring'
           when '' then 'Route'
           else concat(upper(substr(type, 1, 1)), substr(type, 2))
         end
