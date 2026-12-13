@@ -12,6 +12,117 @@ from google.cloud import bigquery
 app = Flask(__name__)
 client = bigquery.Client(project="secret-compass-181513")
 
+# Multi-size favicon (16/32/48 px) served at /favicon.ico. The <link rel="icon">
+# SVG in each template covers modern tabs; this answers the browser's automatic
+# /favicon.ico request (bookmarks, legacy paths), which would otherwise 404.
+FAVICON_ICO_BASE64 = (
+    "AAABAAMAEBAAAAAAIAAIAwAANgAAACAgAAAAACAAhQcAAD4DAAAwMAAAAAAgAHMLAADDCgAAiVBO"
+    "Rw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACz0lEQVR4nGWTTWidVRCGn5nzfSlpsBUU"
+    "CanRQExtuZRaf0gRVIwkalKTYhv/QAlUEQTd6UJMr9FKqUsXRZQGKS7FhalSMCDGjX9UWzQosYhi"
+    "TC0uTMTb5H7nnNfFjcXqWc55HwZm5jHWn+q4TZEBNEZPkt8esq7LhrnZAsqf2Aw//jdr/y5omM4c"
+    "7CWwcXcuJ3grkhIps2ymd1YbOtgxy6//MHYRHmFnDj7jBd00IZpnLkQB0F5YUHZrgxxZjDmPbjjB"
+    "KdVxUx3nDFem6F+FQFesqAhe2F/RbMfNYI7OfI46CpFyLErKlDgXUt7FB5x3myLHpr0SyhZsRSit"
+    "EY3eGn5kDj8yB307sEY0K0IZK6pQ0hnNDhtka+zhmjZ83oyNGceijA0dhNc+he7trQkvfk96Zjdc"
+    "WEGFy5WRWK0817wt+0AIdGSZDDOaCX92Grq3k9+eJB9/HrZcjz/3FlQZwyxjCgXtpfyuQq4+zIS5"
+    "WK6wJ+vYrfvQl++jNw6BQNv6sf4x/PGXyUcnYXMpLEmozwHwAI0Ku/t+/JEXYWmBfPABbNct2E39"
+    "5PpDsPgd9uAL2L3j0KhaDEC8zye0N6gaJOWls5Ky4sRWxYltUrUmpUrxQE3x0V4pR+n8T2oOWdLe"
+    "oDjiT1hjmGvLEOa9yu3aeRu2WpnOfks4dhqu6ml1+f1n0oEbsJ6taGO7+PpjVPhaVKoBUI3YtPYH"
+    "VQM045Arn56VJKXXn1Y6+pQkKX/zkeI9rYz2BzVH7HjLAXAN0xnHyiUNueLh8aaknD+cVhxA8U6U"
+    "T74pSTm++nBTg6441vabRukS65doU+S1PeWNBfE937xpC7VB4mczmaoSGBTBit2jzvws+Y/lpUQY"
+    "azsRv1Adv1SmUbpy5JBW2Rcus03r35BF/lMr3s67jcRkx0l+uSjT/3U29NjVvWnl3B2WYl9ry7bA"
+    "FV1zdmzxB9AlOv8NAoaOSneZ5kMAAAAASUVORK5CYIKJUE5HDQoaCgAAAA1JSERSAAAAIAAAACAI"
+    "BgAAAHN6evQAAAdMSURBVHicnZdrjF1VFcd/a5197h06ndpS24IFDJRE4hfQaiIanBRt02SgUvGm"
+    "oCWpIFQSILwaIIKIYrApULWGR6uVwYQCo60FqhgKScUAKo0BP2ikCZAIBRHK0Ol07j17r+WHc+7c"
+    "edyCupOd3LvPXu//emzhA5aD0E8me4iTzpdTJ2MGAIlReZzmpO/9BPaQBPz9+Mv7Cm+QyRAJwFfQ"
+    "F8mWqNuZIKe5s9CdPgARRgReQ/0FFX2KZnpKHue9qTz+FwXEG6gMkd5bzrzemlyOyxoNHI8AVu2J"
+    "S6vtYInXwO9X9x/Jo7zpDTKGsG7emKaAl2ciYHFAvyYZ6zWwkAgxkRAcR5Dy3jhZeeo4EjIyAljk"
+    "DXduCI/afRVfpiohRxKezpJNmstlJIhGBDL5gJBN4ONACkogg1j45rDYL+WWUvhEJWQCkdBAGcLi"
+    "gGwLPbIqNok4KoJOkyICUh27gU/HmjkuQgp1Qmr6ju1HeaMBTAxHh3EV8zggm0KPrIpjFALhiMJj"
+    "goNFuWMCne4cFUQgxDGKrC4rV47KPTJEotHhKdBBahzQ87Ia21JBAeRd/asKzQSz56EX/QA0w7Ze"
+    "D2/vh3oAm4rOcQ8XoUaemqwJu2ywLVPa4GAZc2JN/x6UuTHBES23cuude5BTTi+Z73seu+oM8Ajq"
+    "XcPhYFr6fTgLdgo7eAsQpZ9MwGNNrgw15kXDugoH0AwORfTKu0rhRROKJnLyp9CrN8NoBMm6kgqo"
+    "OZblzLGWXCvg9FeBe7OfmXP79KVMWRANF7ooEAK800LOvwz95iZIBWRVlKrftvVafPAOOLoGMU5j"
+    "4eAq4MY7WdMWyW6GFeDovmxJlnNMTFhX4VkGwy3k9H70kh9Cip0MgNLqFNELNyBnLIPhFmShmxfE"
+    "DMtqzI31bCmMC7OlSFVIprldYSzCwuPQ6x8q/7uV4LvncmzTJZ0zB73uATjhRDjcKs+na+GAI7Zs"
+    "XAFBTsMqFSZdFkiABvTGh2H2AihaEGr40w/iQz/Bd2zBnxqEUIPYgr656E1DkPeUtDIlPb0tR04F"
+    "0H8sp+6wECs1mWz9BNB9rAJdXsdffgHbcBEcFaA3x+5Yi7/0Z8jrJSgXLUavOQIoBa36yLH7l9Kr"
+    "8/voBWZ2wlStEOBAC1l1GbLsG6V1IYeRA9j3vgLNw1ALEDJIBXZrA4bfGveELLkAWX0NvNsqeU32"
+    "AkDvMT3M7J5uXUFXll7bsBpe3Qc1gXfHYHgMcod/voqtP78yQzug/PyyUomse3rqhw5yCBjpRKiq"
+    "dMd/tAJdVgIsy7HBG/Df/6Zy/YfRG7ai3xqEWcdAT4Y/+yT206vLDGiDct0DcOLJMJY6mVP6eZSx"
+    "Sm4c0Kf9HPViQGNckXtcgtvTD7m7u48dcnd327PN45l4PLvmcaDu9rdnvb1s316PZ8/weFbu8Uzc"
+    "dt83mfa5nSXtityLAY3+JfViQP8EVRY4/gI6IQ2lAiBAfUYJutsvghk5jLbQdVuRUz7TqYSLPole"
+    "fz+MFTAjxzauxV96HuozOmBuo0twFAd/cVwBVJ8YTw93qCl27zX4M9vx53Zit5wDsQkjBfL1byP9"
+    "Xy2rX14vdyqQz56LXvJ9GCnAIvbdL+PP7Cjp774CgpQ9wquZQ+SJ8Wj4CvqS6b5MmRcTLopSGBSV"
+    "1j0ChxxZfh563bZSuGZl53MvY54ihBy7cw3+6CDMFDhc1bUA1BT3qhQ77464LZq9iwPq/QR5hIOO"
+    "/4yAIBgO5Bn0Buirw5gjp34avernYKkUKordcQG2flWn2FhCr9iCLP4cjDrMqpc8aqGdeklzRNzv"
+    "m72LA95P0O/swRzkcPSNqcXbKqiDVe4q43rsCehN26HWU1law7ffjv/2QXz3DvyhW8saUXlBb/wV"
+    "nHASjBYlD7d2O9bUYvhw9A0Owh5MbwGjgc56nLeAqzRHqwJcWtY0dO0GmHscNEfLSvjHndhd66Av"
+    "h1k1bPNN+B8eLvHQHIXZC9BLN0JhE0tx0hxNzrqZv2M/DVTAyl4wRPIGWXjMfhFbviWrk7tXCJia"
+    "Ea/8FbttNdQzygaboCfD1q/B9+3tIF86yHenCHXy2PL767tsy8S3wvSh9OO47ZVfal1WxpZGWpbJ"
+    "guNF195ZdcAr4fVXymLUHr/aHXP+ceilPwZVfPPV2OsvO7UshdyCtXzXX/b7ysUnYROH0m5jOUMN"
+    "9NzDcrfmcjEJYtMisRrLc6CWgU3p3CrQSlBUY3kghbq2x/LBsN8vZm/5vOs6lk9VQsDjCr1QnNu0"
+    "pvOJQjTKFDBTkc7ditBRMVAJSkZwrLB/u3FjeMzuPdLDZFozal/wBll4xLZqy06zVtpgnt4IIWUh"
+    "WAg5mikaBAmCBEVCjobgIYSUmaV/WStt1JZ9Ijxm9/rN7bnjv3iaTfLGxMfpAHNSln1R3L7gLqe6"
+    "8xEReh1EhBGc/SL+oqo8idhu+TVvT+Xxfy0H8X6mDXi+lF5fyfyDZ7PAV9M77Xs/4eZu8+WU9R+H"
+    "jJ7wN4N4RAAAAABJRU5ErkJggolQTkcNChoKAAAADUlIRFIAAAAwAAAAMAgGAAAAVwL5hwAACzpJ"
+    "REFUeJy9mn+QnWV1xz/nPM+9CUk2BJWQwR9RCuJEpdU2TKm1C06Hkl8IwQu1aIk4ZCgh+Edtjcg0"
+    "TYEw01pKyVSSWGhngq26OAgkYGkBUxjt2Il2rNWoiAEphEBIyGZJcu/znNM/nvfu3Xt3N7ubpD4z"
+    "u3v3vfc5z/d73vM957zPc+H4hniD4P1EB5nKRO8neoMw1XmjABzLJAehgcoAuev6YuZR44xsOh9j"
+    "LkKfOVILHMjGywF7DuUZeZAXuuY1CAxgAv7/TsAbhJHA/cP8lrlcjMsF5iyIgVnoGJYdMMjGELAz"
+    "iD/Rwh+qPciTbeC9tk8oAQdhLSLrMO9nOrP1ShNWKpxLKOAwSFZBlTG86WhUFAW0fN6c7yp8kUO2"
+    "Rf6VIV+L/vk6WFcsnhgCIz3jy/Ryg7UaWYBByjiQcRRBZAKbDo7jCIYTYkRQyJmfYtwct9qW3jWP"
+    "i4D3E2U76eBi5p0UZING+QgGrUQWEBF0Mk4Y175jCBaVSABL/pC2/Dr5Bs+31z5mAm0DzUV8INT0"
+    "SxqYn5pkTgDwcYnUiJZ50Uw+XtuaH5uIxLgE2hNbi8Nyrfk/KUxLmSQQTyTwUetCiko0yJ65Km6z"
+    "Lx2NxJgE2hMOLw7Lp9X8PjMww0QIU0IjlXmfWnZ0x0SREJDc4mNHIzGKQFs8zaWcF1S/iRPNYMoh"
+    "owGarfK6XgObUnYsJASC4qllF9Ye4fGxhN0FykFZgB+4iFNVdEChnqcKXqpfB1vwhrnwxnkwVBGR"
+    "yZcdEdQdDIJE/bIv4c0MYL62G0s3sEbJ8zOibAqRNycj6ZQ8L0CAZkav+yvC5h8TNu9Eb7gTWg4u"
+    "UyZhRgqRUzNyj4Dzw+6oGQbXvj2txWF5qMmlqXUMgg0BXmuhn7wFuezTMHMOzDgZuXg1+ke3w2Aq"
+    "oTWFIRBTixTqcuGRJfqHMkD2RkeLAlWVBeEq6vkV/e8Q+ZWU8CmFToywr4ksuhz9zFcgtQohBHKC"
+    "WMPuuBr/+j/AKXVIR03vXcMd04C48b/71Ba86UEOVuC9AOwnCFjeqx8Ndc5MCZsS+BDgYBMWvBf9"
+    "1D1gBiGCaAmZEMEyumoj8r5z4UCzIje5UYVSDnXeckrSFQJOf7kLXXcgLdEdMfKrFYHJraBa4vuk"
+    "PsKG78DpZxUCqp30KdK59vJz5OsXwoFXoK7l+iSGOxYjkhI/ibvtvewgKbh6gyDgXMzCEPi1XEJn"
+    "ku6RIsxWRtdsKeBzKkDbwNuiVS2p9NS3oZ/756r5m7yoRdCU8Bg5O50ePijg1iDojmdKqJjJcong"
+    "MrkuEOiIduWtyMKlBXyIxfPuRQetI53/NUBOyDkfQlfdDoOtqYlaMBTH7DIA9iD66ztKdXPkQ1h5"
+    "MSljMcL+JrL4cqRxYwW+AmMZRLC/vRr7y49WIVTVnxALiYs/hVzyCdjfLLYmMxzFEBE539eibCer"
+    "gA8u4zR3FngGJiPeSrQyUrQ6IuOEiD+yEd92L/5v9+Nf/+th4ED57LGIWhAv8XEW/8lbh7PQtMSZ"
+    "MTIje4nKoxtRaBrMnoPe9DWYPrO6Xnk5RPyHT2F3roaZEfpq2Bc+jX/v0YpEruJeoFZHbxyAN82F"
+    "I7mjnXHxI8mwEKmlEN4JVSHToPMrv08Q/9XCY4nWq7vw6gvYLVeA58q6Q1Bs/R/ASz8vnm5npGMQ"
+    "tRQdIOZvHyaAM3dSkT+RaHPCbrsCXnoBpscC1A2mBdi3F7u1Ac3DhdRxitqE04YJGPRNOGNM0Vbi"
+    "swwasI3X4995CmbXO6EiUl731fHv78A2rBzWQHFKj6j3TU7UAZ81TGBC1Q5X2nN6REu3aAc2VW1C"
+    "IUQrlx8N5dqcOv7QFvz+o4j6/efC4MSitkqr5Q5I6S3GHKJwJMHsOYSb7qtE62OLti92PDuqnfby"
+    "Xl8Nu+tPJhD1qXA4lbXHg4UMdu6As2fcLSUHPKBr7h0h2tAt2lsr0QYpJo/0ttMbOu20AkGw244i"
+    "6hu/AqFetSJji9Pg5WECQezZKv90Uw4RDiZk6dXIwiWQW2OLdnclWqSI/Jr1Pe309eiqO0o7LVJE"
+    "/eo4ok4t5JwLkOWr4GAeHUplQwZx2dUBbDydE4eCoN67vecg7+kv4J1h4EW0q4to++oF/P4mcukK"
+    "pPHZ0ka4DbcUsuwG5IpVRaQIzOoRdU6d5i+3kHf/TrW+j4TiKoScSEnzT6roQXiYl4CdopRtp5FD"
+    "wHd+C0KtCh2HWMMf2YQPbIQ59fK5A01k4W+jqzcPa2NUO33tBuSDF8JrzTJnTh1/sBJ1rBWIqhBq"
+    "+M5vV+uPCCHHKwg/mz6d58odKM8C7vgTlG6gU8xyhlkB3/r3+GNbKm84/uRXsb+7AWZFEIdDTXjr"
+    "fPRz9xWi7fTZDrURXamu+TKceTYMVSRmR2zzZ4p9M0DwJ7+K378BZoaCoePM0szh22WA7P1EGd6F"
+    "WMYHaqpP5YR19UMikK2I8B1nl/9/vhOiQAyQHMI09I6nkDPeN1wTSry1vVe9br/3/I/IN5wHhweh"
+    "psV+03rsU+J/ZAg5FmtoSvJ7ta350Sf6iZ0HmgaahvS/Yo13j3qgaae5I1XentZ+S+H1Fnrz15Dz"
+    "lndXZhEY2l+lzjd2rrXrxne/ga1ZBNNqIDa2/V7wAUmZZ+IMW8AArQoB5ZFygCyBDYQx8pZ71RLE"
+    "8tPOGK+10GtvGw2+qgV262XY2qWdlsK9U3nffxG6+s5O+9Brv3czTDAiIsIXZIBmO/QLge1kBwlu"
+    "96Ymz2pA3cdo7LwCEkJ5gL90BfKRNaPbihCxu/8Y//bj+Pf+A7vrurHbh2WrO5kphI793mXBVAm5"
+    "ye5wkt3tIGwvG1xayOE0UNnK62J8VgPCeE9mGmCohfxmP3r95hExTyc8/mUzfu/tpSc6uY4PbMIf"
+    "+Jux24dr70T6F5XKPX4jZxqR7PyZDPAaDbR9KNIVLm1BpyXycKjLotF7Q1VmidMJm34Ap72jQ6D6"
+    "699/HPvTC4s4pe0DhUMtdP1D3V1suwLv202+5l1w6AAE7Qofc3KtTshNtodtdkHv0VZ35R0oUgt1"
+    "/2RO7AlK7AolEWgZnD6/Al8BaLcXL/4Mu/nyklrVR6RRh1rA1l8Jz/1P506024dT5iFvOROa3pX3"
+    "3bGgaE7sD9FWALCgu051ERAwGqjcz4tudoVDFq327ovJ4tndv4C9z1fgq6J1ZIj8F5fA/r0li4zc"
+    "LjErWyhDB8jrLoGhfSNIBBjci7/wDNRl2PvmuAiuirjJlfIAu2igsq47tEe1e+0CUdvGN1PmqhDQ"
+    "YRJenq4YPIh9fgXs2VVIvPI8tv734cc/gJn17uLTHjnDjBrsehq7pQF7nu3M/fwKeHVfqSvuZSdO"
+    "8FAjNBMra9vyw95PHOvIacIDjrRYPyaRf1QIySpNiMChDHP6kHln4Huehb37yzPwRBtVqvB6Gj13"
+    "RgFvTq6FksxzYmXcZl+c8gFHL4nWkvC7GnyLBualFglHJaiSErSAGuUpapK7bKjSO9eyuQi5OmLa"
+    "ay1ZUXskbz3mI6ZeEr6Ut5nIXRplMRmSkUBUVHTMwjPRqPojt5L8hw/5sj/WPOzXnvQoTx/3Id8w"
+    "iREnI2mpfkKUmzRwBgap9E52jMesGgNKhNziFzjr41bb2LvmcROoFm4XPfOLmE1dV2TnmqC8p31o"
+    "7Rlyddo4jhFVQTVQrDmY8SM37glud8s29o08UJ8MruP6qoH3EzmZ883lEkf6cd4ZIvVxdwkMcqIl"
+    "wk/B/13RB5ieH5cBmr22JzumTAA63euoL3t8mLcnC2eJ+3yEueI+u3xeBhFeDi678Pw0v8GukR5+"
+    "op94/nZyuz34pQ2n83WbKc89QV+3+T9QZQvuWP7FtQAAAABJRU5ErkJggg=="
+)
+
+@app.route("/favicon.ico")
+def favicon_ico():
+    import base64
+    return Response(base64.b64decode(FAVICON_ICO_BASE64), mimetype="image/x-icon")
+
 ACTIVITIES_TABLE = os.environ.get(
     "ACTIVITIES_TABLE", "secret-compass-181513.strava.activities_features"
 )
@@ -36,6 +147,7 @@ HTML_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Stravia Dashboard</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23fc4c02'/%3E%3Cpath d='M16 38 L32 18 L48 38' fill='none' stroke='%23ffffff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M22 50 L32 38 L42 50' fill='none' stroke='%23ffffff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -384,6 +496,7 @@ ROUTES_TEMPLATE = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Stravia Routes</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23fc4c02'/%3E%3Cpath d='M16 38 L32 18 L48 38' fill='none' stroke='%23ffffff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M22 50 L32 38 L42 50' fill='none' stroke='%23ffffff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
