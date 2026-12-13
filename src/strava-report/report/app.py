@@ -458,7 +458,7 @@ ROUTES_TEMPLATE = """
                 <input type="range" name="max_elev" id="elevSlider" min="0" max="3000" step="100" value="{{ selected_max_elev }}"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
-            <button type="submit" class="bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition sm:col-span-2 lg:col-span-1">Search Routes</button>
+            <button type="submit" title="Geocode the search text and match routes in/near that place (sliders and text filters apply live without this button)" class="bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition sm:col-span-2 lg:col-span-1">Search map area</button>
         </form>
 
         <!-- Route List Container -->
