@@ -406,12 +406,12 @@ ROUTES_TEMPLATE = """
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
             <div class="bg-gray-800 p-5 rounded-xl border border-gray-700 shadow">
                 <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Saved Routes</p>
-                <p class="text-3xl font-extrabold mt-1 text-white">{{ total_routes }}</p>
+                <p class="text-3xl font-extrabold mt-1 text-white">{{ library_total if library_total is not none else total_routes }}</p>
             </div>
             {% if geo_name %}
             <div class="bg-gray-800 p-5 rounded-xl border border-orange-500/50 shadow md:col-span-3">
                 <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Location Matches</p>
-                <p class="text-lg font-semibold mt-1 text-gray-200">Routes within {{ radius_km }} km of "{{ geo_name }}"</p>
+                <p class="text-lg font-semibold mt-1 text-gray-200">Routes in or within {{ radius_km }} km of "{{ geo_name }}"</p>
             </div>
             {% endif %}
         </div>
@@ -420,12 +420,12 @@ ROUTES_TEMPLATE = """
         <form method="GET" action="/routes" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
             <div class="lg:col-span-2">
                 <label class="block text-xs font-medium text-gray-400 mb-1">Search</label>
-                <input type="text" name="q" value="{{ selected_q }}" placeholder="Route name, keyword, or place (e.g. Box Hill)..."
+                <input type="text" name="q" id="qInput" value="{{ selected_q }}" placeholder="Route name, keyword, or place (e.g. Box Hill)..."
                        class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200 focus:outline-none focus:border-orange-500">
             </div>
             <div>
                 <label class="block text-xs font-medium text-gray-400 mb-1">Source</label>
-                <select name="source" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                <select name="source" id="sourceSelect" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
                     <option value="" {% if not selected_source %}selected{% endif %}>All sources</option>
                     <option value="strava" {% if selected_source == 'strava' %}selected{% endif %}>Strava</option>
                     <option value="rwgps" {% if selected_source == 'rwgps' %}selected{% endif %}>RideWithGPS</option>
@@ -433,7 +433,7 @@ ROUTES_TEMPLATE = """
             </div>
             <div>
                 <label class="block text-xs font-medium text-gray-400 mb-1">Surface</label>
-                <select name="surface" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                <select name="surface" id="surfaceSelect" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
                     <option value="" {% if not selected_surface %}selected{% endif %}>Any surface</option>
                     <option value="gravel" {% if selected_surface == 'gravel' %}selected{% endif %}>Gravel (30%+ unpaved)</option>
                     <option value="unpaved" {% if selected_surface == 'unpaved' %}selected{% endif %}>Mostly unpaved (70%+)</option>
@@ -449,117 +449,32 @@ ROUTES_TEMPLATE = """
                 </select>
             </div>
             <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Min Distance (km): <span id="distVal">{{ selected_min_dist }}</span></label>
-                <input type="range" name="min_dist" min="0" max="200" step="5" value="{{ selected_min_dist }}"
-                       oninput="document.getElementById('distVal').innerText=this.value"
+                <label class="block text-xs font-medium text-gray-400 mb-1">Target Distance (km, ±20%): <span id="distVal">{{ 'Any' if selected_dist_km|int == 0 else selected_dist_km }}</span></label>
+                <input type="range" name="dist_km" id="distSlider" min="0" max="200" step="5" value="{{ selected_dist_km }}"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
             <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Min Elevation (m): <span id="elevVal">{{ selected_min_elevation }}</span></label>
-                <input type="range" name="min_elevation" min="0" max="3000" step="100" value="{{ selected_min_elevation }}"
-                       oninput="document.getElementById('elevVal').innerText=this.value"
+                <label class="block text-xs font-medium text-gray-400 mb-1">Max Elevation (m): <span id="elevVal">{{ 'Any' if selected_max_elev|int == 0 else selected_max_elev }}</span></label>
+                <input type="range" name="max_elev" id="elevSlider" min="0" max="3000" step="100" value="{{ selected_max_elev }}"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
-            <button type="submit" class="bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition sm:col-span-2 lg:col-span-1">Search Routes</button>
+            <button type="submit" title="Geocode the search text and match routes in/near that place (sliders and text filters apply live without this button)" class="bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition sm:col-span-2 lg:col-span-1">Search map area</button>
         </form>
 
         <!-- Route List Container -->
         <div class="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden shadow mb-6">
             <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-900/40">
                 <h3 class="font-semibold text-gray-200">Routes</h3>
-                <span class="text-sm text-gray-400">Page {{ page }} of {{ total_pages }}</span>
+                <span id="resultsMeta" class="text-sm text-gray-400"></span>
             </div>
 
-            <div id="routeList" class="divide-y divide-gray-700/50">
-                {% for row in rows %}
-                <div class="route-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
-                    <div class="relative route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 overflow-hidden {% if row.polyline %}cursor-pointer hover:border-orange-500 transition expand-map-el{% endif %}"
-                         {% if row.polyline %}data-polyline="{{ row.polyline }}"{% endif %}>
-                        {% if not row.polyline %}
-                        <div class="w-full h-full flex items-center justify-center text-xs text-gray-500">No GPS data</div>
-                        {% else %}
-                        <div class="absolute bottom-2 right-2 z-[400] bg-gray-900/80 text-orange-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-600 shadow">
-                            Click to expand
-                        </div>
-                        {% endif %}
-                    </div>
-                    <div class="flex-1 min-w-0">
-                        <div class="flex justify-between items-start gap-2 mb-2">
-                            <a href="{{ row.external_url }}" target="_blank" class="route-name text-orange-400 hover:text-orange-300 hover:underline font-medium text-base flex items-center gap-1">
-                                {{ row.name }}
-                                <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
-                            </a>
-                            <span class="text-xs text-gray-500 whitespace-nowrap">{{ row.created_at_formatted }}</span>
-                        </div>
-                        <p class="text-xs text-gray-400 mb-3 flex items-center gap-2">
-                            <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded {% if row.source == 'rwgps' %}bg-sky-500/20 text-sky-300 border border-sky-500/40{% else %}bg-orange-500/20 text-orange-300 border border-orange-500/40{% endif %}">{{ row.source_label }}</span>
-                            {% if row.surface_label %}
-                            <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded {% if row.is_gravel %}bg-amber-500/20 text-amber-300 border border-amber-500/40{% else %}bg-gray-500/20 text-gray-300 border border-gray-500/40{% endif %}">{{ row.surface_label }}</span>
-                            {% endif %}
-                            {{ row.type_label }}{% if row.location_label %} · {{ row.location_label }}{% endif %}
-                        </p>
-                        <div class="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 text-sm">
-                            <div>
-                                <p class="text-xs uppercase tracking-wider text-gray-500">Distance</p>
-                                <p class="font-mono text-gray-100 mt-0.5">{{ "%.1f"|format(row.distance_km) }} km</p>
-                            </div>
-                            <div>
-                                <p class="text-xs uppercase tracking-wider text-gray-500">Elevation</p>
-                                <p class="font-mono text-gray-100 mt-0.5">{{ row.elevation_gain | int }} m</p>
-                            </div>
-                            {% if row.unpaved_pct is not none %}
-                            <div>
-                                <p class="text-xs uppercase tracking-wider text-gray-500">Unpaved</p>
-                                <p class="font-mono {% if row.is_gravel %}text-amber-400{% else %}text-gray-100{% endif %} mt-0.5">{{ row.unpaved_pct | int }}%</p>
-                            </div>
-                            {% endif %}
-                            <div>
-                                <p class="text-xs uppercase tracking-wider text-gray-500">Private</p>
-                                <p class="text-gray-100 mt-0.5">{{ 'Yes' if row.private else 'No' }}</p>
-                            </div>
-                            {% if row.distance_from_search_km is not none %}
-                            <div>
-                                <p class="text-xs uppercase tracking-wider text-gray-500">From Search</p>
-                                <p class="font-mono text-orange-400 mt-0.5">≈ {{ "%.1f"|format(row.distance_from_search_km) }} km</p>
-                            </div>
-                            {% endif %}
-                        </div>
-                        {% if row.description %}
-                        <p class="text-xs text-gray-400 mt-3 italic">"{{ row.description[:140] }}{% if row.description|length > 140 %}...{% endif %}"</p>
-                        {% endif %}
-                        <div class="flex flex-wrap items-center gap-3 mt-3">
-                            {% if row.polyline %}
-                            <button type="button"
-                                    class="expand-map-btn text-xs bg-gray-700 hover:bg-gray-600 text-gray-200 px-2.5 py-1 rounded border border-gray-600 transition flex items-center gap-1">
-                                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
-                                Expand Map
-                            </button>
-                            {% endif %}
-                            <a href="/routes/{{ row.route_key }}/download" class="text-xs bg-gray-700 hover:bg-gray-600 text-gray-200 px-2.5 py-1 rounded border border-gray-600 transition flex items-center gap-1">
-                                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                                Download GPX
-                            </a>
-                        </div>
-                    </div>
-                </div>
-                {% else %}
-                <div class="p-8 text-center text-sm text-gray-500">No routes found. Run the routes pipelines to load your Strava and RideWithGPS routes.</div>
-                {% endfor %}
-            </div>
+            <div id="routeList" class="divide-y divide-gray-700/50"></div>
 
-            <!-- Pagination Footer -->
+            <!-- List Footer -->
             <div class="p-4 border-t border-gray-700 bg-gray-900/40 flex justify-between items-center text-sm text-gray-400">
-                <span>Showing page {{ page }} of {{ total_pages }} ({{ total_routes }} routes)</span>
-                <div class="flex gap-2">
-                    {% if page > 1 %}
-                    <a href="?q={{ selected_q }}&source={{ selected_source }}&surface={{ selected_surface }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page - 1 }}"
-                       class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Previous</a>
-                    {% endif %}
-                    {% if page < total_pages %}
-                    <a href="?q={{ selected_q }}&source={{ selected_source }}&surface={{ selected_surface }}&radius_km={{ radius_km }}&min_dist={{ selected_min_dist }}&min_elevation={{ selected_min_elevation }}&page={{ page + 1 }}"
-                       class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition">Next</a>
-                    {% endif %}
-                </div>
+                <span id="listMeta"></span>
+                <button id="showMoreBtn" type="button"
+                        class="bg-gray-800 hover:bg-gray-700 text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 transition hidden">Show 20 more</button>
             </div>
         </div>
     </div>
@@ -605,7 +520,14 @@ ROUTES_TEMPLATE = """
             });
         }, { rootMargin: '150px' });
 
-        document.querySelectorAll('.route-map[data-polyline]').forEach(el => mapObserver.observe(el));
+        function observeRouteMaps() {
+            document.querySelectorAll('.route-map[data-polyline]:not([data-observed])').forEach(el => {
+                el.setAttribute('data-observed', '1');
+                mapObserver.observe(el);
+            });
+        }
+
+        observeRouteMaps();
 
         let modalMap = null;
         function openMapModal(name, polylineStr) {
@@ -638,16 +560,211 @@ ROUTES_TEMPLATE = """
             if (e.key === 'Escape') closeMapModal();
         });
 
-        document.querySelectorAll('.expand-map-btn, .expand-map-el').forEach(el => {
-            el.addEventListener('click', () => {
-                const card = el.closest('.route-card');
-                const name = card?.querySelector('.route-name')?.innerText?.trim() || 'Route Map';
-                const polyline = card?.querySelector('[data-polyline]')?.dataset?.polyline;
-                if (polyline) {
-                    openMapModal(name, polyline);
-                }
-            });
+        document.getElementById('routeList').addEventListener('click', e => {
+            const trigger = e.target.closest('.expand-map-btn, .expand-map-el');
+            if (!trigger) return;
+            const card = trigger.closest('.route-card');
+            const name = card?.querySelector('.route-name')?.innerText?.trim() || 'Route Map';
+            const polyline = card?.querySelector('[data-polyline]')?.dataset?.polyline;
+            if (polyline) {
+                openMapModal(name, polyline);
+            }
         });
+
+        // ===== Client-side filtering =====
+        const ROUTES = {{ routes_data | tojson }};
+        const SURFACE_LABELS = {{ surface_labels | tojson }};
+        const PAGE_SIZE = 20;
+        const state = {
+            q: '',
+            source: '{{ selected_source }}',
+            surface: '{{ selected_surface }}',
+            dist: {{ selected_dist_km | float }},
+            maxElev: {{ selected_max_elev | float }},
+            hasGeo: {{ 'true' if geo_name else 'false' }},
+            shown: PAGE_SIZE,
+        };
+
+        function esc(value) {
+            return String(value ?? '')
+                .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+                .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+        }
+
+        function surfaceMatches(route, selection) {
+            if (!selection) return true;
+            const pct = route.unpaved_pct;
+            if (selection === 'gravel') {
+                return (pct !== null && pct >= 30) || ['mixed', 'mostly_unpaved'].includes(route.surface_class);
+            }
+            if (selection === 'unpaved') {
+                return (pct !== null && pct >= 70) || route.surface_class === 'mostly_unpaved';
+            }
+            if (selection === 'paved') {
+                return ['paved', 'mostly_paved'].includes(route.surface_class);
+            }
+            return true;
+        }
+
+        function filteredRoutes() {
+            const q = state.q.trim().toLowerCase();
+            const list = ROUTES.filter(route => {
+                if (state.source && route.source !== state.source) return false;
+                if (!surfaceMatches(route, state.surface)) return false;
+                if (state.dist > 0) {
+                    if (route.distance_km === null || route.distance_km === undefined) return false;
+                    if (route.distance_km < state.dist * 0.8 || route.distance_km > state.dist * 1.2) return false;
+                }
+                if (state.maxElev > 0 && route.elevation_gain > state.maxElev) return false;
+                if (q) {
+                    const hay = [route.name, route.description, route.city, route.state, route.country]
+                        .filter(Boolean).join(' ').toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+            if (state.dist > 0) {
+                list.sort((a, b) => Math.abs((a.distance_km ?? 0) - state.dist) - Math.abs((b.distance_km ?? 0) - state.dist));
+            } else if (state.hasGeo) {
+                list.sort((a, b) => (a.distance_from_search_km ?? Infinity) - (b.distance_from_search_km ?? Infinity));
+            } else {
+                list.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+            }
+            return list;
+        }
+
+        function renderCard(route) {
+            const dist = route.distance_km !== null && route.distance_km !== undefined
+                ? Number(route.distance_km).toFixed(1) : '-';
+            const elev = route.elevation_gain !== null && route.elevation_gain !== undefined
+                ? Math.round(route.elevation_gain) : '-';
+            const unpavedBlock = route.unpaved_pct !== null && route.unpaved_pct !== undefined ? `
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Unpaved</p>
+                                <p class="font-mono ${route.is_gravel ? 'text-amber-400' : 'text-gray-100'} mt-0.5">${Math.round(route.unpaved_pct)}%</p>
+                            </div>` : '';
+            const fromSearchBlock = route.distance_from_search_km !== null && route.distance_from_search_km !== undefined ? `
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">From Search</p>
+                                <p class="font-mono text-orange-400 mt-0.5">≈ ${Number(route.distance_from_search_km).toFixed(1)} km</p>
+                            </div>` : '';
+            const desc = route.description ?
+                `<p class="text-xs text-gray-400 mt-3 italic">"${esc(route.description.slice(0, 140))}${route.description.length > 140 ? '...' : ''}"</p>` : '';
+            const expandBtn = route.polyline ? `
+                            <button type="button"
+                                    class="expand-map-btn text-xs bg-gray-700 hover:bg-gray-600 text-gray-200 px-2.5 py-1 rounded border border-gray-600 transition flex items-center gap-1">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+                                Expand Map
+                            </button>` : '';
+            return `
+                <div class="route-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
+                    <div class="relative route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 overflow-hidden ${route.polyline ? 'cursor-pointer hover:border-orange-500 transition expand-map-el' : ''}"
+                         ${route.polyline ? `data-polyline="${esc(route.polyline)}"` : ''}>
+                        ${route.polyline ? `
+                        <div class="absolute bottom-2 right-2 z-[400] bg-gray-900/80 text-orange-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-600 shadow">
+                            Click to expand
+                        </div>` : `
+                        <div class="w-full h-full flex items-center justify-center text-xs text-gray-500">No GPS data</div>
+                        `}
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="flex justify-between items-start gap-2 mb-2">
+                            <a href="${esc(route.external_url)}" target="_blank" class="route-name text-orange-400 hover:text-orange-300 hover:underline font-medium text-base flex items-center gap-1">
+                                ${esc(route.name)}
+                                <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                            </a>
+                            <span class="text-xs text-gray-500 whitespace-nowrap">${esc(route.created_at_formatted)}</span>
+                        </div>
+                        <p class="text-xs text-gray-400 mb-3 flex items-center gap-2">
+                            <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded ${route.source === 'rwgps' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40' : 'bg-orange-500/20 text-orange-300 border border-orange-500/40'}">${esc(route.source_label)}</span>
+                            ${route.surface_label ? `
+                            <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded ${route.is_gravel ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-gray-500/20 text-gray-300 border border-gray-500/40'}">${esc(route.surface_label)}</span>` : ''}
+                            ${esc(route.type_label)}${route.location_label ? ' · ' + esc(route.location_label) : ''}
+                        </p>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 text-sm">
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Distance</p>
+                                <p class="font-mono text-gray-100 mt-0.5">${dist} km</p>
+                            </div>
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Elevation</p>
+                                <p class="font-mono text-gray-100 mt-0.5">${elev} m</p>
+                            </div>
+                            ${unpavedBlock}
+                            <div>
+                                <p class="text-xs uppercase tracking-wider text-gray-500">Private</p>
+                                <p class="text-gray-100 mt-0.5">${route.private ? 'Yes' : 'No'}</p>
+                            </div>
+                            ${fromSearchBlock}
+                        </div>
+                        ${desc}
+                        <div class="flex flex-wrap items-center gap-3 mt-3">
+                            ${expandBtn}
+                            <a href="/routes/${encodeURIComponent(route.route_key)}/download" class="text-xs bg-gray-700 hover:bg-gray-600 text-gray-200 px-2.5 py-1 rounded border border-gray-600 transition flex items-center gap-1">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                Download GPX
+                            </a>
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        function applyFilters(resetShown = true) {
+            if (resetShown) state.shown = PAGE_SIZE;
+            const list = filteredRoutes();
+            const visible = list.slice(0, state.shown);
+            const container = document.getElementById('routeList');
+            container.innerHTML = visible.length
+                ? visible.map(renderCard).join('')
+                : '<div class="p-8 text-center text-sm text-gray-500">No routes found. Run the routes pipelines to load your Strava and RideWithGPS routes.</div>';
+            document.getElementById('resultsMeta').innerText = `${list.length} route${list.length === 1 ? '' : 's'}`;
+            document.getElementById('listMeta').innerText =
+                `Showing ${visible.length} of ${list.length} routes`;
+            const btn = document.getElementById('showMoreBtn');
+            btn.classList.toggle('hidden', visible.length >= list.length);
+            syncUrl();
+            observeRouteMaps();
+        }
+
+        function syncUrl() {
+            const params = new URLSearchParams();
+            const qBox = document.getElementById('qInput');
+            if (qBox?.value.trim()) params.set('q', qBox.value.trim());
+            if (state.source) params.set('source', state.source);
+            if (state.surface) params.set('surface', state.surface);
+            if (state.dist > 0) params.set('dist_km', String(state.dist));
+            if (state.maxElev > 0) params.set('max_elev', String(state.maxElev));
+            const qs = params.toString();
+            history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
+        }
+
+        let qTimer = null;
+        document.getElementById('qInput').addEventListener('input', e => {
+            clearTimeout(qTimer);
+            qTimer = setTimeout(() => { state.q = e.target.value; applyFilters(); }, 250);
+        });
+        document.getElementById('sourceSelect').addEventListener('change', e => {
+            state.source = e.target.value; applyFilters();
+        });
+        document.getElementById('surfaceSelect').addEventListener('change', e => {
+            state.surface = e.target.value; applyFilters();
+        });
+        document.getElementById('distSlider').addEventListener('input', e => {
+            state.dist = Number(e.target.value);
+            document.getElementById('distVal').innerText = state.dist > 0 ? e.target.value : 'Any';
+            applyFilters();
+        });
+        document.getElementById('elevSlider').addEventListener('input', e => {
+            state.maxElev = Number(e.target.value);
+            document.getElementById('elevVal').innerText = state.maxElev > 0 ? e.target.value : 'Any';
+            applyFilters();
+        });
+        document.getElementById('showMoreBtn').addEventListener('click', () => {
+            state.shown += PAGE_SIZE;
+            applyFilters(false);
+        });
+
+        applyFilters();
     </script>
 </body>
 </html>
@@ -724,6 +841,38 @@ def polyline_to_svg_points(polyline_str, width=200, height=140, pad=8):
     )
 
 
+PLACE_ALIASES = {
+    "uk": "united kingdom",
+    "britain": "united kingdom",
+    "great britain": "united kingdom",
+    "holland": "netherlands",
+}
+
+
+def normalize_place_query(query):
+    return PLACE_ALIASES.get(query.strip().lower(), query.strip().lower())
+
+
+def area_wkt_from_bbox(bbox):
+    """Turn a Nominatim boundingbox [south, north, west, east] into a polygon WKT.
+
+    Returns None for missing or degenerate boxes so callers can fall back to a
+    point match.
+    """
+    try:
+        south, north, west, east = (float(v) for v in bbox)
+    except (TypeError, ValueError):
+        return None
+    if east <= west or north <= south:
+        return None
+    if east - west < 1e-5 or north - south < 1e-5:
+        return None
+    return (
+        f"POLYGON(({west} {south}, {east} {south}, "
+        f"{east} {north}, {west} {north}, {west} {south}))"
+    )
+
+
 @lru_cache(maxsize=256)
 def geocode_place(query):
     try:
@@ -743,6 +892,7 @@ def geocode_place(query):
                 float(data[0]["lat"]),
                 float(data[0]["lon"]),
                 data[0].get("display_name", ""),
+                data[0].get("boundingbox"),
             )
     except (requests.RequestException, ValueError, KeyError):
         pass
@@ -918,92 +1068,76 @@ def index():
 def routes():
     selected_q = request.args.get("q", "").strip()
     radius_km = int(request.args.get("radius_km", "25"))
-    selected_min_dist = request.args.get("min_dist", "0")
-    selected_min_elevation = request.args.get("min_elevation", "0")
+    selected_dist_km = request.args.get("dist_km", "0")
+    selected_max_elev = request.args.get("max_elev", "0")
     selected_source = request.args.get("source", "")
     if selected_source not in ("", "strava", "rwgps"):
         selected_source = ""
     selected_surface = request.args.get("surface", "")
     if selected_surface not in ("", "paved", "gravel", "unpaved"):
         selected_surface = ""
-    page = int(request.args.get("page", 1))
-    page_size = 20
-    offset = (page - 1) * page_size
 
     where_clauses = ["1=1"]
     query_params = []
 
-    if selected_source:
-        where_clauses.append("source = @source")
-        query_params.append(bigquery.ScalarQueryParameter("source", "STRING", selected_source))
-
-    if selected_surface == "paved":
-        where_clauses.append("surface_class IN ('paved', 'mostly_paved')")
-    elif selected_surface == "gravel":
-        where_clauses.append(
-            "(COALESCE(unpaved_pct, 0) >= @gravel_pct OR surface_class IN ('mixed', 'mostly_unpaved'))"
-        )
-        query_params.append(bigquery.ScalarQueryParameter("gravel_pct", "FLOAT64", 30.0))
-    elif selected_surface == "unpaved":
-        where_clauses.append(
-            "(COALESCE(unpaved_pct, 0) >= @unpaved_pct OR surface_class = 'mostly_unpaved')"
-        )
-        query_params.append(bigquery.ScalarQueryParameter("unpaved_pct", "FLOAT64", 70.0))
-
-    if selected_min_dist and float(selected_min_dist) > 0:
-        where_clauses.append("distance_km >= @min_dist")
-        query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
-
-    if selected_min_elevation and float(selected_min_elevation) > 0:
-        where_clauses.append("elevation_gain >= @min_elevation")
-        query_params.append(bigquery.ScalarQueryParameter("min_elevation", "FLOAT", float(selected_min_elevation)))
-
     geo = geocode_place(selected_q) if selected_q else None
+    place_term = normalize_place_query(selected_q) if selected_q else ""
+    area_wkt = area_wkt_from_bbox(geo[3]) if geo else None
     if selected_q:
         text_clause = (
             "(REGEXP_CONTAINS(LOWER(name), @pattern) "
             "OR REGEXP_CONTAINS(LOWER(COALESCE(description, '')), @pattern) "
-            "OR LOWER(COALESCE(city, '')) LIKE @place_like)"
+            "OR LOWER(COALESCE(city, '')) LIKE @place_like "
+            "OR LOWER(COALESCE(state, '')) LIKE @place_like "
+            "OR LOWER(COALESCE(country, '')) LIKE @place_like)"
         )
         if geo:
-            where_clauses.append(
-                f"({text_clause} OR ST_DWITHIN(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat), @radius_m))"
+            if area_wkt:
+                geo_clause = "ST_DWITHIN(route_geog, ST_GEOGFROMTEXT(@geo_area), @radius_m)"
+                query_params.append(
+                    bigquery.ScalarQueryParameter("geo_area", "STRING", area_wkt)
+                )
+            else:
+                geo_clause = "ST_DWITHIN(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat), @radius_m)"
+                query_params.extend([
+                    bigquery.ScalarQueryParameter("geo_lat", "FLOAT64", geo[0]),
+                    bigquery.ScalarQueryParameter("geo_lng", "FLOAT64", geo[1]),
+                ])
+            where_clauses.append(f"({text_clause} OR {geo_clause})")
+            distance_geo = (
+                "ST_GEOGFROMTEXT(@geo_area)" if area_wkt else "ST_GEOGPOINT(@geo_lng, @geo_lat)"
             )
-            query_params.extend([
-                bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
-                bigquery.ScalarQueryParameter("place_like", "STRING", f"%{selected_q.lower()}%"),
-                bigquery.ScalarQueryParameter("geo_lat", "FLOAT64", geo[0]),
-                bigquery.ScalarQueryParameter("geo_lng", "FLOAT64", geo[1]),
-                bigquery.ScalarQueryParameter("radius_m", "FLOAT64", radius_km * 1000),
-            ])
         else:
             where_clauses.append(text_clause)
-            query_params.extend([
-                bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
-                bigquery.ScalarQueryParameter("place_like", "STRING", f"%{selected_q.lower()}%"),
-            ])
+            distance_geo = None
+        query_params.extend([
+            bigquery.ScalarQueryParameter("pattern", "STRING", re.escape(selected_q.lower())),
+            bigquery.ScalarQueryParameter("place_like", "STRING", f"%{place_term}%"),
+        ])
+        if geo:
+            query_params.append(
+                bigquery.ScalarQueryParameter("radius_m", "FLOAT64", radius_km * 1000)
+            )
 
     where_sql = " AND ".join(where_clauses)
-    distance_select = ", ST_DISTANCE(route_geog, ST_GEOGPOINT(@geo_lng, @geo_lat)) AS distance_m" if geo else ""
+    distance_select = f", ST_DISTANCE(route_geog, {distance_geo}) AS distance_m" if geo else ""
     order_sql = "distance_m ASC, updated_at DESC" if geo else "updated_at DESC"
 
-    count_query = f"""
-        SELECT COUNT(*) AS total_count
-        FROM `{ROUTES_TABLE}`
-        WHERE {where_sql}
-    """
-    total_routes = list(client.query(count_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params)))[0].total_count or 0
-    total_pages = max(1, (total_routes + page_size - 1) // page_size)
+    try:
+        library_total = list(client.query(
+            f"SELECT COUNT(*) AS c FROM `{ROUTES_TABLE}`"
+        ).result())[0].c
+    except Exception:
+        library_total = None
 
     data_query = f"""
         SELECT
             route_key, id, name, description, type, distance_km, elevation_gain,
-            polyline, city, state, country, private, created_at,
+            polyline, city, state, country, private, created_at, updated_at,
             source, type_label, external_url, surface_class, unpaved_pct{distance_select}
         FROM `{ROUTES_TABLE}`
         WHERE {where_sql}
         ORDER BY {order_sql}
-        LIMIT {page_size} OFFSET {offset}
     """
 
     route_type_labels = {1: "Ride", 2: "Run"}
@@ -1011,7 +1145,7 @@ def routes():
     for row in client.query(data_query, job_config=bigquery.QueryJobConfig(query_parameters=query_params)):
         row_dict = dict(row)
         row_dict["route_key"] = row.route_key
-        row_dict["svg_points"] = polyline_to_svg_points(row.polyline) if row.polyline else None
+        row_dict["updated_at"] = row.updated_at.isoformat() if row.updated_at else ""
         row_dict["type_label"] = (
             row.type_label
             or route_type_labels.get(row.type, f"Type {row.type}" if row.type else "Route")
@@ -1034,17 +1168,17 @@ def routes():
 
     return render_template_string(
         ROUTES_TEMPLATE,
-        rows=rows,
-        total_routes=total_routes,
+        routes_data=rows,
+        total_routes=len(rows),
+        library_total=library_total,
+        surface_labels=SURFACE_CLASS_LABELS,
         selected_q=selected_q,
         radius_km=radius_km,
-        selected_min_dist=selected_min_dist,
-        selected_min_elevation=selected_min_elevation,
+        selected_dist_km=selected_dist_km,
+        selected_max_elev=selected_max_elev,
         selected_source=selected_source,
         selected_surface=selected_surface,
         geo_name=geo[2] if geo else None,
-        page=page,
-        total_pages=total_pages,
     )
 
 @app.route("/routes/<path:route_key>/download")
