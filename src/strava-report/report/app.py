@@ -402,19 +402,13 @@ ROUTES_TEMPLATE = """
             <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2 rounded-lg border border-gray-700 transition">Reset Filters</a>
         </header>
 
-        <!-- Metrics Tile -->
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-            <div class="bg-gray-800 p-5 rounded-xl border border-gray-700 shadow">
-                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Saved Routes</p>
-                <p class="text-3xl font-extrabold mt-1 text-white">{{ library_total if library_total is not none else total_routes }}</p>
-            </div>
-            {% if geo_name %}
-            <div class="bg-gray-800 p-5 rounded-xl border border-orange-500/50 shadow md:col-span-3">
-                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Location Matches</p>
-                <p class="text-lg font-semibold mt-1 text-gray-200">Routes in or within {{ radius_km }} km of "{{ geo_name }}"</p>
-            </div>
-            {% endif %}
+        {% if geo_name %}
+        <!-- Location Matches Banner -->
+        <div class="bg-gray-800 p-5 rounded-xl border border-orange-500/50 shadow mb-6">
+            <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Location Matches</p>
+            <p class="text-lg font-semibold mt-1 text-gray-200">Routes in or within {{ radius_km }} km of "{{ geo_name }}"</p>
         </div>
+        {% endif %}
 
         <!-- Search Form -->
         <form method="GET" action="/routes" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
@@ -1285,13 +1279,6 @@ def routes():
     distance_select = f", ST_DISTANCE(route_geog, {distance_geo}) AS distance_m" if geo else ""
     order_sql = "distance_m ASC, updated_at DESC" if geo else "updated_at DESC"
 
-    try:
-        library_total = list(client.query(
-            f"SELECT COUNT(*) AS c FROM `{ROUTES_TABLE}`"
-        ).result())[0].c
-    except Exception:
-        library_total = None
-
     data_query = f"""
         SELECT
             route_key, id, name, description, type, distance_km, elevation_gain,
@@ -1332,7 +1319,6 @@ def routes():
         ROUTES_TEMPLATE,
         routes_data=rows,
         total_routes=len(rows),
-        library_total=library_total,
         surface_labels=SURFACE_CLASS_LABELS,
         selected_q=selected_q,
         radius_km=radius_km,
