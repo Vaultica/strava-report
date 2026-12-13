@@ -135,3 +135,35 @@ OSM data is available in europe-west2 with:
 dbt run --full-refresh --select routes_surface routes_features \
   --vars '{enable_osm_surface: true}'
 ```
+
+
+## 006_komoot_routes.sql — Komoot planned-tours landing table
+
+Run with `bq query --use_legacy_sql=false < migrations/006_komoot_routes.sql`
+or paste the sections into the BigQuery console.
+
+Two steps, in order:
+
+1. **QA prep** — creates an empty `strava_qa.komoot_routes` landing table (the
+   pipeline appends to it; dbt needs it to exist even before the
+   `komoot_credentials` secret is configured). Then rebuild the model with the
+   new source:
+
+   ```bash
+   dbt run --full-refresh --select routes_features --target qa
+   ```
+
+2. **Prod prep** — same empty `strava.komoot_routes` landing table on the live
+   dataset. Only run after QA testing passes. Then rebuild the model once:
+
+   ```bash
+   dbt run --full-refresh --select routes_features
+   ```
+
+QA usage: `BQ_DESTINATION_TABLE='strava_qa.komoot_routes' python data_pipeline/get_komoot_routes.py`
+and point the app at `strava_qa.routes_features` via `ROUTES_TABLE`.
+
+Credentials: `KOMOOT_EMAIL` / `KOMOOT_PASSWORD` / `KOMOOT_USER_ID` env vars or
+the `komoot_credentials` Secret Manager secret. The pipeline uses the
+unofficial `api.komoot.de/v007` endpoint (Basic auth) and fetches **planned
+tours only**; region-locked tours (403) are skipped and logged.

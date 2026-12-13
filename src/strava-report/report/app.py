@@ -536,6 +536,7 @@ ROUTES_TEMPLATE = """
                     <option value="" {% if not selected_source %}selected{% endif %}>All sources</option>
                     <option value="strava" {% if selected_source == 'strava' %}selected{% endif %}>Strava</option>
                     <option value="rwgps" {% if selected_source == 'rwgps' %}selected{% endif %}>RideWithGPS</option>
+                    <option value="komoot" {% if selected_source == 'komoot' %}selected{% endif %}>Komoot</option>
                 </select>
             </div>
             <div>
@@ -945,7 +946,7 @@ ROUTES_TEMPLATE = """
                             <span class="text-xs text-gray-500 whitespace-nowrap">${esc(route.created_at_formatted)}</span>
                         </div>
                         <p class="text-xs text-gray-400 mb-3 flex items-center gap-2">
-                            <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded ${route.source === 'rwgps' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40' : 'bg-orange-500/20 text-orange-300 border border-orange-500/40'}">${esc(route.source_label)}</span>
+                            <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded ${route.source === 'rwgps' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40' : route.source === 'komoot' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-orange-500/20 text-orange-300 border border-orange-500/40'}">${esc(route.source_label)}</span>
                             ${route.surface_label ? `
                             <span class="text-[10px] uppercase tracking-wider font-semibold px-1.5 py-0.5 rounded ${route.is_gravel ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-gray-500/20 text-gray-300 border border-gray-500/40'}">${esc(route.surface_label)}</span>` : ''}
                             ${esc(route.type_label)}${route.location_label ? ' · ' + esc(route.location_label) : ''}
@@ -1340,7 +1341,7 @@ def routes():
     selected_dist_km = request.args.get("dist_km", "0")
     selected_max_elev = request.args.get("max_elev", "0")
     selected_source = request.args.get("source", "")
-    if selected_source not in ("", "strava", "rwgps"):
+    if selected_source not in ("", "strava", "rwgps", "komoot"):
         selected_source = ""
     selected_surface = request.args.get("surface", "")
     if selected_surface not in ("", "paved", "gravel", "unpaved"):
@@ -1412,7 +1413,11 @@ def routes():
             row.type_label
             or route_type_labels.get(row.type, f"Type {row.type}" if row.type else "Route")
         )
-        row_dict["source_label"] = "RideWithGPS" if row.source == "rwgps" else "Strava"
+        row_dict["source_label"] = {
+            "strava": "Strava",
+            "rwgps": "RideWithGPS",
+            "komoot": "Komoot",
+        }.get(row.source, row.source or "Strava")
         location_parts = [p for p in [row.city, row.country] if p]
         row_dict["location_label"] = ", ".join(location_parts)
         row_dict["created_at_formatted"] = (

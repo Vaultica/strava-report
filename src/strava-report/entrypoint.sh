@@ -23,6 +23,9 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "routes" ]; then
 
   echo "=== 3. Running RideWithGPS Routes Ingestion ==="
   python /app/data_pipeline/get_ridewithgps_routes.py "$@"
+
+  echo "=== 3b. Running Komoot Routes Ingestion ==="
+  python /app/data_pipeline/get_komoot_routes.py "$@"
 fi
 
 echo "=== 4. Running dbt Transformation (All Models) ==="
