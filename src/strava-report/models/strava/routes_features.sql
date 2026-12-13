@@ -1,6 +1,7 @@
 {{ config(materialized='incremental',
           unique_key='route_key',
           incremental_strategy='merge',
+          on_schema_change='append_new_columns',
           enabled=True)
 }}
 
@@ -27,6 +28,7 @@ with strava_raw as (
     state,
     country,
     private,
+    cast(null as string)     as surfaces_json,
     created_at,
     updated_at
   from {{ source('strava', 'new_routes') }}
@@ -57,6 +59,7 @@ with strava_raw as (
     state,
     country,
     private,
+    cast(null as string)     as surfaces_json,
     created_at,
     updated_at
   from {{ source('strava', 'rwgps_routes') }}
@@ -88,6 +91,7 @@ with strava_raw as (
     state,
     country,
     private,
+    surfaces_json,
     created_at,
     updated_at
   from {{ source('strava', 'komoot_routes') }}
