@@ -47,8 +47,8 @@ class TestFetchPlannedTours(unittest.TestCase):
   @patch('get_komoot_routes.requests_get_json')
   def test_pagination_until_exhausted(self, mock_get_json):
     mock_get_json.side_effect = [
-        {'_embedded': {'tours': [{'id': i} for i in range(100)]}},
-        {'_embedded': {'tours': [{'id': 100}, {'id': 101}]}},
+        {'_embedded': {'tours': [{'id': i, 'type': 'tour_planned'} for i in range(100)]}},
+        {'_embedded': {'tours': [{'id': 100, 'type': 'tour_planned'}, {'id': 101, 'type': 'tour_planned'}]}},
         {'_embedded': {'tours': []}},
     ]
 
@@ -64,12 +64,12 @@ class TestFetchPlannedTours(unittest.TestCase):
     )
     self.assertEqual(
         first.kwargs['params'],
-        {'type': 'tour_planned', 'limit': 100, 'page': 1},
+        {'limit': 100, 'page': 1},
     )
 
   @patch('get_komoot_routes.requests_get_json')
   def test_num_tours_cap(self, mock_get_json):
-    mock_get_json.return_value = {'_embedded': {'tours': [{'id': i} for i in range(100)]}}
+    mock_get_json.return_value = {'_embedded': {'tours': [{'id': i, 'type': 'tour_planned'} for i in range(100)]}}
 
     creds = {'email': 'e', 'password': 'p', 'user_id': '42'}
     tours = app.fetch_planned_tours(creds, num_tours=20)
@@ -80,7 +80,7 @@ class TestFetchPlannedTours(unittest.TestCase):
   @patch('get_komoot_routes.requests_get_json')
   def test_fetch_error_returns_partial(self, mock_get_json):
     mock_get_json.side_effect = [
-        {'_embedded': {'tours': [{'id': 1}]}},
+        {'_embedded': {'tours': [{'id': 1, 'type': 'tour_planned'}]}},
         RuntimeError('boom'),
     ]
 

@@ -175,7 +175,11 @@ def fetch_planned_tours(credentials, num_tours=None):
       response = requests_get_json(
           f"{KOMOOT_API_BASE}/users/{credentials['user_id']}/tours/",
           auth=auth,
-          params={'type': 'tour_planned', 'limit': TOURS_PER_PAGE, 'page': page},
+          # shortcut: the list endpoint's own type=tour_planned filter silently
+          # drops most planned tours (returns 12 of 82); filter client-side
+          # instead. When the last ~30 collection-stage tours are needed,
+          # upgrade to the collections API.
+          params={'limit': TOURS_PER_PAGE, 'page': page},
       )
     except Exception as e:
       print(f'Error fetching Komoot tours page {page}: {e}')
@@ -186,6 +190,7 @@ def fetch_planned_tours(credentials, num_tours=None):
         or response.get('tours')
         or []
     )
+    page_data = [t for t in page_data if t.get('type') == 'tour_planned']
     if not page_data:
       print(f'Reached end of Komoot tours at page {page - 1}. Total fetched: {len(tours)}')
       break
