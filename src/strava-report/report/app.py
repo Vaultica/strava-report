@@ -782,8 +782,15 @@ ROUTES_TEMPLATE = """
                     const chunk = sampled.slice(i, i + 100);
                     const lats = chunk.map(p => p[0].toFixed(5)).join(',');
                     const lngs = chunk.map(p => p[1].toFixed(5)).join(',');
-                    const resp = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`);
-                    if (!resp.ok) throw new Error(`elevation API ${resp.status}`);
+                    // no-store: never let the browser cache a transient 429
+                    // (it would otherwise keep "failing" after the limit resets).
+                    const resp = await fetch(
+                        `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`,
+                        { cache: 'no-store' });
+                    if (!resp.ok) {
+                        const retryAfter = resp.headers.get('Retry-After');
+                        throw new Error(`elevation API ${resp.status}${retryAfter ? ` \u2014 retry in ${retryAfter}s` : ''}`);
+                    }
                     const data = await resp.json();
                     elevations.push(...data.elevation);
                 }
