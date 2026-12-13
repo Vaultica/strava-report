@@ -137,6 +137,46 @@ SURFACE_CLASS_LABELS = {
     "mostly_unpaved": "Mostly unpaved",
 }
 
+
+def compact_surfaces(surfaces_json):
+    """Compact Komoot per-segment surfaces for the client payload.
+
+    Merges adjacent same-surface segments (raw ingest JSON or an already
+    compacted form) into a small JSON list of [from, to, value] ranges, where
+    from/to are coordinate indexes matching the encoded polyline. Returns None
+    when there is nothing usable — non-Komoot routes then simply have no
+    per-segment surface data in the payload.
+    """
+    if not surfaces_json:
+        return None
+    try:
+        segments = json.loads(surfaces_json)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(segments, list):
+        return None
+    merged = []
+    for segment in segments:
+        if isinstance(segment, dict):
+            element = str(segment.get("element", ""))
+            value = element.split("#", 1)[1] if "#" in element else element
+            start, end = segment.get("from"), segment.get("to")
+        elif isinstance(segment, (list, tuple)) and len(segment) == 3:
+            value, start, end = segment[2], segment[0], segment[1]
+        else:
+            continue
+        if value is None or start is None or end is None:
+            continue
+        try:
+            start, end = int(start), int(end)
+        except (ValueError, TypeError):
+            continue
+        if merged and merged[-1][2] == value and merged[-1][1] == start:
+            merged[-1][1] = end
+        else:
+            merged.append([start, end, value])
+    return json.dumps(merged) if merged else None
+
 NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 NOMINATIM_HEADERS = {"User-Agent": "strava-report/1.0"}
 
@@ -600,7 +640,7 @@ ROUTES_TEMPLATE = """
                     <span class="uppercase tracking-wider text-[10px] font-semibold text-gray-500">Elevation Profile</span>
                     <span id="elevStats" class="font-mono text-gray-300"></span>
                 </div>
-                <div id="elevChart" class="h-28"></div>
+                <div id="elevChart" class="h-28 relative"></div>
             </div>
         </div>
     </div>
@@ -646,6 +686,20 @@ ROUTES_TEMPLATE = """
 
         let modalMap = null;
         let modalRouteLayer = null;
+        // Komoot per-segment surface values (`sb#*`): paved = solid, unpaved =
+        // dashed amber (user decision: cobblestone/paving_stones are unpaved),
+        // anything unrecognised = thin dashed gray.
+        const PAVED_SURFACE_VALUES = new Set(['asphalt', 'paved', 'concrete', 'concrete:lanes', 'concrete:plates', 'chipseal']);
+        const UNPAVED_SURFACE_VALUES = new Set(['gravel', 'fine_gravel', 'gravel:fine', 'unpaved', 'ground', 'dirt', 'sand', 'cobblestone', 'sett', 'unhewn_cobblestone', 'paving_stones', 'pebblestone', 'grass', 'mud', 'wood', 'woodchips', 'rock', 'rocks']);
+        const SURFACE_VALUE_LABELS = {
+            asphalt: 'Asphalt', paved: 'Paved', concrete: 'Concrete', chipseal: 'Chipseal',
+            gravel: 'Gravel', fine_gravel: 'Fine gravel', 'gravel:fine': 'Fine gravel',
+            unpaved: 'Unpaved', ground: 'Ground', dirt: 'Dirt', sand: 'Sand',
+            cobblestone: 'Cobblestone', sett: 'Sett', unhewn_cobblestone: 'Cobblestone',
+            paving_stones: 'Paving stones', pebblestone: 'Pebbles', grass: 'Grass',
+            mud: 'Mud', wood: 'Wood', woodchips: 'Woodchips', rock: 'Rock', rocks: 'Rocks',
+        };
+
         function haversineM(a, b) {
             const R = 6371000, toRad = d => d * Math.PI / 180;
             const dLat = toRad(b[0] - a[0]), dLng = toRad(b[1] - a[1]);
@@ -713,7 +767,7 @@ ROUTES_TEMPLATE = """
             if (elevMarker) { elevMarker.remove(); elevMarker = null; }
         }
 
-        async function loadElevationProfile(points, elevGain, token) {
+        async function loadElevationProfile(points, elevGain, token, surfaces) {
             elevSeries = null;
             hideElevDot();
             const panel = document.getElementById('elevPanel');
@@ -735,14 +789,77 @@ ROUTES_TEMPLATE = """
                 }
                 if (token !== elevToken) return;
                 if (elevations.length !== sampled.length) throw new Error('incomplete elevation data');
-                renderElevationChart(sampled, elevations, elevGain);
+                renderElevationChart(sampled, elevations, elevGain, { fullPoints: points, step, surfaces });
             } catch (e) {
                 if (token !== elevToken) return;
                 chartBox.innerHTML = '<p class="text-xs text-gray-500 text-center pt-10">Elevation profile unavailable right now.</p>';
             }
         }
 
-        function renderElevationChart(points, elevations, elevGain) {
+        function elevIdxForFrac(frac) {
+            if (!elevSeries) return 0;
+            const target = frac * elevSeries.totalDist;
+            let lo = 0, hi = elevSeries.dists.length - 1;
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (elevSeries.dists[mid] < target) lo = mid + 1; else hi = mid;
+            }
+            return lo;
+        }
+
+        function gradeAtIdx(i) {
+            // Slope over a +/-2-sample window (~2-3 km) to smooth the noisy
+            // ~90m DEM; clamped for display like Strava does.
+            if (!elevSeries || !elevSeries.elevations) return null;
+            const e = elevSeries.elevations, d = elevSeries.dists, n = e.length;
+            const j1 = Math.max(0, i - 2), j2 = Math.min(n - 1, i + 2);
+            const dd = d[j2] - d[j1];
+            if (dd < 1) return null;
+            return Math.max(-30, Math.min(30, (e[j2] - e[j1]) / dd * 100));
+        }
+
+        function surfaceAtIdx(i) {
+            // Resolves the Komoot surface segment containing this sample:
+            // sampled[i] is fullPoints[i * step], and segment indexes are
+            // over the full coordinate array.
+            if (!elevSeries || !elevSeries.surfaces || !elevSeries.fullPoints) return null;
+            const fullIdx = Math.min(i * elevSeries.step, elevSeries.fullPoints.length - 1);
+            const segs = elevSeries.surfaces;
+            let lo = 0, hi = segs.length - 1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                if (fullIdx < segs[mid][0]) hi = mid - 1;
+                else if (fullIdx >= segs[mid][1]) lo = mid + 1;
+                else {
+                    const value = segs[mid][2];
+                    return SURFACE_VALUE_LABELS[value] || value.charAt(0).toUpperCase() + value.slice(1);
+                }
+            }
+            return null;
+        }
+
+        function updateElevTip(frac, clientX) {
+            const tip = document.getElementById('elevTip');
+            if (!tip || !elevSeries || !elevSeries.elevations) return;
+            const i = elevIdxForFrac(frac);
+            const grade = gradeAtIdx(i);
+            const surf = surfaceAtIdx(i);
+            tip.innerHTML =
+                `<div class="font-mono">${(elevSeries.dists[i] / 1000).toFixed(2)} km · ${Math.round(elevSeries.elevations[i])} m</div>` +
+                (grade !== null ? `<div class="font-mono">${grade.toFixed(1)}%</div>` : '') +
+                (surf ? `<div class="text-gray-300">${esc(surf)}</div>` : '');
+            // Sit to the LEFT of the pointer so the tooltip never covers the
+            // selected point on the profile (e.g. a climb's summit); flip to
+            // the right only when there is no room near the left edge.
+            tip.classList.remove('hidden');
+            const box = tip.parentElement.getBoundingClientRect();
+            const cursorX = clientX - box.left;
+            let left = cursorX - tip.offsetWidth - 10;
+            if (left < 2) left = cursorX + 10;
+            tip.style.left = Math.max(2, Math.min(left, box.width - tip.offsetWidth - 2)) + 'px';
+        }
+
+        function renderElevationChart(points, elevations, elevGain, meta) {
             const svgEl = () => document.getElementById('elevSvg');
             const moveCursor = e => {
                 const svg = svgEl();
@@ -756,11 +873,14 @@ ROUTES_TEMPLATE = """
                     cursor.setAttribute('visibility', 'visible');
                 }
                 showElevDot(frac);
+                updateElevTip(frac, e.clientX);
             };
             const leaveCursor = () => {
                 const cursor = document.getElementById('elevCursor');
                 if (cursor) cursor.setAttribute('visibility', 'hidden');
                 hideElevDot();
+                const tip = document.getElementById('elevTip');
+                if (tip) tip.classList.add('hidden');
             };
             const W = 600, H = 100, PADY = 8;
             const dists = [0];
@@ -770,24 +890,38 @@ ROUTES_TEMPLATE = """
             const span = Math.max(1, maxE - minE);
             const pts = elevations.map((e, i) =>
                 `${(dists[i] / totalDist * W).toFixed(1)},${(H - PADY - (e - minE) / span * (H - 2 * PADY)).toFixed(1)}`);
+            const hasSurfaces = !!(meta && meta.surfaces && meta.surfaces.length);
+            const legend = hasSurfaces ? `
+                <div class="flex gap-3 text-[10px] text-gray-400 px-0.5 pb-0.5">
+                    <span class="flex items-center gap-1"><span class="inline-block w-4 h-0.5" style="background:#fc4c02"></span>paved</span>
+                    <span class="flex items-center gap-1"><span class="inline-block w-4 border-t-2 border-dashed" style="border-color:#fbbf24"></span>unpaved</span>
+                </div>` : '';
             document.getElementById('elevChart').innerHTML = `
-                <svg id="elevSvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="w-full" style="height: calc(100% - 16px)">
+                ${legend}
+                <svg id="elevSvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="w-full" style="height: calc(100% - ${hasSurfaces ? 32 : 16}px)">
                     <polygon points="0,${H} ${pts.join(' ')} ${W},${H}" fill="rgba(252,76,2,0.25)"></polygon>
                     <polyline points="${pts.join(' ')}" fill="none" stroke="#fc4c02" stroke-width="1.5"></polyline>
                     <line id="elevCursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" visibility="hidden" pointer-events="none"></line>
                 </svg>
                 <div class="flex justify-between text-[10px] text-gray-500 font-mono px-0.5">
                     <span>${minE} m</span><span>${(totalDist / 1000).toFixed(1)} km</span><span>${maxE} m</span>
-                </div>`;
+                </div>
+                <div id="elevTip" class="hidden absolute -top-1 z-10 bg-gray-900/95 border border-gray-600 rounded px-2 py-1 text-[10px] text-gray-100 text-center pointer-events-none whitespace-nowrap"></div>`;
             document.getElementById('elevStats').innerText =
                 `↑ ${Math.round(parseFloat(elevGain) || maxE - minE)} m gain · ${minE}–${maxE} m`;
-            elevSeries = { points: points, dists: dists, totalDist: totalDist };
+            elevSeries = {
+                points: points, dists: dists, totalDist: totalDist,
+                elevations: elevations,
+                fullPoints: meta ? meta.fullPoints : points,
+                step: (meta && meta.step) || 1,
+                surfaces: (meta && meta.surfaces) || null,
+            };
             const svg = document.getElementById('elevSvg');
             svg.addEventListener('mousemove', moveCursor);
             svg.addEventListener('mouseleave', leaveCursor);
         }
 
-        function openMapModal(name, polylineStr, elevGain) {
+        function openMapModal(name, polylineStr, elevGain, surfaces) {
             document.getElementById('modalRouteName').innerText = name;
             document.getElementById('mapModal').classList.remove('hidden');
 
@@ -807,13 +941,35 @@ ROUTES_TEMPLATE = """
             const points = decodePolyline(polylineStr);
             if (points.length) {
                 modalRouteLayer = L.layerGroup().addTo(modalMap);
-                const polylineLayer = L.polyline(points, { color: '#fc4c02', weight: 4, opacity: 0.9 }).addTo(modalRouteLayer);
+                if (surfaces && surfaces.length) {
+                    // Komoot per-segment surfaces: solid orange = paved,
+                    // dashed amber = unpaved, thin dashed gray = unclassified.
+                    const allPts = [];
+                    surfaces.forEach(([from, to, value]) => {
+                        const segPts = points.slice(from, Math.min((to || 0) + 1, points.length));
+                        if (segPts.length < 2) return;
+                        const style = PAVED_SURFACE_VALUES.has(value)
+                            ? { color: '#fc4c02', weight: 4, opacity: 0.9 }
+                            : UNPAVED_SURFACE_VALUES.has(value)
+                                ? { color: '#fbbf24', weight: 4, opacity: 0.9, dashArray: '2 7' }
+                                : { color: '#9ca3af', weight: 3, opacity: 0.8, dashArray: '2 7' };
+                        L.polyline(segPts, style).addTo(modalRouteLayer);
+                        segPts.forEach(p => allPts.push(p));
+                    });
+                    if (allPts.length > 1) {
+                        modalMap.fitBounds(L.latLngBounds(allPts), { padding: [20, 20] });
+                    } else {
+                        modalMap.fitBounds(L.latLngBounds(points), { padding: [20, 20] });
+                    }
+                } else {
+                    const polylineLayer = L.polyline(points, { color: '#fc4c02', weight: 4, opacity: 0.9 }).addTo(modalRouteLayer);
+                    modalMap.fitBounds(polylineLayer.getBounds(), { padding: [20, 20] });
+                }
                 addDirectionChevrons(modalRouteLayer, points);
-                modalMap.fitBounds(polylineLayer.getBounds(), { padding: [20, 20] });
             }
             const token = ++elevToken;
             if (points.length >= 2) {
-                loadElevationProfile(points, elevGain, token);
+                loadElevationProfile(points, elevGain, token, surfaces || null);
             } else {
                 document.getElementById('elevPanel').classList.add('hidden');
             }
@@ -833,10 +989,15 @@ ROUTES_TEMPLATE = """
             if (!trigger) return;
             const card = trigger.closest('.route-card');
             const name = card?.querySelector('.route-name')?.innerText?.trim() || 'Route Map';
-            const polyline = card?.querySelector('[data-polyline]')?.dataset?.polyline;
-            const elevation = card?.querySelector('[data-polyline]')?.dataset?.elevation;
+            const polyEl = card?.querySelector('[data-polyline]');
+            const polyline = polyEl?.dataset?.polyline;
+            const elevation = polyEl?.dataset?.elevation;
+            let surfaces = null;
+            if (polyEl?.dataset?.surfaces) {
+                try { surfaces = JSON.parse(polyEl.dataset.surfaces); } catch (err) { surfaces = null; }
+            }
             if (polyline) {
-                openMapModal(name, polyline, elevation);
+                openMapModal(name, polyline, elevation, surfaces);
             }
         });
 
@@ -929,7 +1090,8 @@ ROUTES_TEMPLATE = """
                 <div class="route-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
                     <div class="relative route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 overflow-hidden ${route.polyline ? 'cursor-pointer hover:border-orange-500 transition expand-map-el' : ''}"
                          ${route.polyline ? `data-polyline="${esc(route.polyline)}"` : ''}
-                         ${route.elevation_gain !== null && route.elevation_gain !== undefined ? `data-elevation="${route.elevation_gain}"` : ''}>
+                         ${route.elevation_gain !== null && route.elevation_gain !== undefined ? `data-elevation="${route.elevation_gain}"` : ''}
+                         ${route.surfaces_compact ? `data-surfaces="${esc(route.surfaces_compact)}"` : ''}>
                         ${route.polyline ? `
                         <div class="absolute bottom-2 right-2 z-[400] bg-gray-900/80 text-orange-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-600 shadow">
                             Click to expand
@@ -1397,7 +1559,8 @@ def routes():
         SELECT
             route_key, id, name, description, type, distance_km, elevation_gain,
             polyline, city, state, country, private, created_at, updated_at,
-            source, type_label, external_url, surface_class, unpaved_pct{distance_select}
+            source, type_label, external_url, surface_class, unpaved_pct,
+            surfaces_json{distance_select}
         FROM `{ROUTES_TABLE}`
         WHERE {where_sql}
         ORDER BY {order_sql}
@@ -1424,6 +1587,7 @@ def routes():
             row.created_at.strftime("%b %Y") if row.created_at else ""
         )
         row_dict["surface_label"] = SURFACE_CLASS_LABELS.get(row.surface_class)
+        row_dict["surfaces_compact"] = compact_surfaces(row.surfaces_json)
         row_dict["is_gravel"] = (
             (row.unpaved_pct is not None and row.unpaved_pct >= 30)
             or row.surface_class in ("mixed", "mostly_unpaved")
