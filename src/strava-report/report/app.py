@@ -581,7 +581,33 @@ ROUTES_TEMPLATE = """
         }
 
         let elevToken = 0;
+        let elevSeries = null;   // { points, dists, totalDist } for the chart currently shown
+        let elevMarker = null;   // map dot synced with chart hover
+
+        function showElevDot(frac) {
+            if (!elevSeries || !modalMap || !modalRouteLayer) return;
+            const target = frac * elevSeries.totalDist;
+            let lo = 0, hi = elevSeries.dists.length - 1;
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (elevSeries.dists[mid] < target) lo = mid + 1; else hi = mid;
+            }
+            if (!elevMarker) {
+                elevMarker = L.circleMarker(elevSeries.points[lo], {
+                    radius: 6, color: '#ffffff', weight: 2, fillColor: '#fc4c02', fillOpacity: 1
+                }).addTo(modalRouteLayer);
+            } else {
+                elevMarker.setLatLng(elevSeries.points[lo]);
+            }
+        }
+
+        function hideElevDot() {
+            if (elevMarker) { elevMarker.remove(); elevMarker = null; }
+        }
+
         async function loadElevationProfile(points, elevGain, token) {
+            elevSeries = null;
+            hideElevDot();
             const panel = document.getElementById('elevPanel');
             const chartBox = document.getElementById('elevChart');
             panel.classList.remove('hidden');
@@ -609,6 +635,25 @@ ROUTES_TEMPLATE = """
         }
 
         function renderElevationChart(points, elevations, elevGain) {
+            const svgEl = () => document.getElementById('elevSvg');
+            const moveCursor = e => {
+                const svg = svgEl();
+                if (!svg) return;
+                const rect = svg.getBoundingClientRect();
+                const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                const cursor = document.getElementById('elevCursor');
+                if (cursor) {
+                    cursor.setAttribute('x1', frac * 600);
+                    cursor.setAttribute('x2', frac * 600);
+                    cursor.setAttribute('visibility', 'visible');
+                }
+                showElevDot(frac);
+            };
+            const leaveCursor = () => {
+                const cursor = document.getElementById('elevCursor');
+                if (cursor) cursor.setAttribute('visibility', 'hidden');
+                hideElevDot();
+            };
             const W = 600, H = 100, PADY = 8;
             const dists = [0];
             for (let i = 1; i < points.length; i++) dists.push(dists[i - 1] + haversineM(points[i - 1], points[i]));
@@ -618,15 +663,20 @@ ROUTES_TEMPLATE = """
             const pts = elevations.map((e, i) =>
                 `${(dists[i] / totalDist * W).toFixed(1)},${(H - PADY - (e - minE) / span * (H - 2 * PADY)).toFixed(1)}`);
             document.getElementById('elevChart').innerHTML = `
-                <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="w-full" style="height: calc(100% - 16px)">
+                <svg id="elevSvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="w-full" style="height: calc(100% - 16px)">
                     <polygon points="0,${H} ${pts.join(' ')} ${W},${H}" fill="rgba(252,76,2,0.25)"></polygon>
                     <polyline points="${pts.join(' ')}" fill="none" stroke="#fc4c02" stroke-width="1.5"></polyline>
+                    <line id="elevCursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" visibility="hidden" pointer-events="none"></line>
                 </svg>
                 <div class="flex justify-between text-[10px] text-gray-500 font-mono px-0.5">
                     <span>${minE} m</span><span>${(totalDist / 1000).toFixed(1)} km</span><span>${maxE} m</span>
                 </div>`;
             document.getElementById('elevStats').innerText =
                 `↑ ${Math.round(parseFloat(elevGain) || maxE - minE)} m gain · ${minE}–${maxE} m`;
+            elevSeries = { points: points, dists: dists, totalDist: totalDist };
+            const svg = document.getElementById('elevSvg');
+            svg.addEventListener('mousemove', moveCursor);
+            svg.addEventListener('mouseleave', leaveCursor);
         }
 
         function openMapModal(name, polylineStr, elevGain) {
@@ -642,6 +692,9 @@ ROUTES_TEMPLATE = """
                 modalMap.removeLayer(modalRouteLayer);
                 modalRouteLayer = null;
             }
+            hideElevDot();
+            elevMarker = null;
+            elevSeries = null;
 
             const points = decodePolyline(polylineStr);
             if (points.length) {
