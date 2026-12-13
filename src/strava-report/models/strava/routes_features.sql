@@ -103,7 +103,11 @@ with strava_raw as (
   select * from komoot_raw
 
   {% if is_incremental() %}
+    -- Komoot rows always re-process: their updated_at is the tour's planned
+    -- date (often years old), and they're few, so the lookback would skip
+    -- them and the merge would never fill in re-synced fields.
     where updated_at >= timestamp_sub(current_timestamp(), interval {{ var('routes_lookback_days', 90) }} day)
+      or source = 'komoot'
   {% endif %}
 )
 

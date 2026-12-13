@@ -244,8 +244,8 @@ class TestTransformTours(unittest.TestCase):
         'id': 3324424329,
         'name': '200 N°37 - MURAT SANS MURAT',
         'sport': 'racebike',
-        'distance_m': 200000.0,
-        'elevation_up_m': 1800.0,
+        'distance': 200000.0,
+        'elevation_up': 1800.0,
         'date': '2026-07-01T08:00:00.000Z',
         'type': 'tour_planned',
         '_embedded': {

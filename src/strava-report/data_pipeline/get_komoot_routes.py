@@ -350,12 +350,10 @@ def transform_tours(details, selected_columns):
         'unpaved_pct': (
             float(unpaved_pct) if unpaved_pct is not None else None
         ),
-        'distance': (
-            float(detail['distance_m']) if detail.get('distance_m') is not None else None
-        ),
+        'distance': float(detail['distance']) if detail.get('distance') is not None else None,
         'elevation_gain': (
-            float(detail['elevation_up_m'])
-            if detail.get('elevation_up_m') is not None
+            float(detail['elevation_up'])
+            if detail.get('elevation_up') is not None
             else None
         ),
         'polyline': polyline_str,
