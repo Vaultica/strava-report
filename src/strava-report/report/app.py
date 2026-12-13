@@ -487,6 +487,13 @@ ROUTES_TEMPLATE = """
                 <button onclick="closeMapModal()" class="text-gray-400 hover:text-white text-xl font-bold px-2">&times;</button>
             </div>
             <div id="modalMapContainer" class="flex-1 w-full bg-gray-900 relative z-10"></div>
+            <div id="elevPanel" class="hidden border-t border-gray-700 bg-gray-900 px-4 pt-2 pb-3 shrink-0">
+                <div class="flex justify-between items-center text-xs text-gray-400 mb-1">
+                    <span class="uppercase tracking-wider text-[10px] font-semibold text-gray-500">Elevation Profile</span>
+                    <span id="elevStats" class="font-mono text-gray-300"></span>
+                </div>
+                <div id="elevChart" class="h-28"></div>
+            </div>
         </div>
     </div>
 
@@ -530,24 +537,177 @@ ROUTES_TEMPLATE = """
         observeRouteMaps();
 
         let modalMap = null;
-        function openMapModal(name, polylineStr) {
+        let modalRouteLayer = null;
+        function haversineM(a, b) {
+            const R = 6371000, toRad = d => d * Math.PI / 180;
+            const dLat = toRad(b[0] - a[0]), dLng = toRad(b[1] - a[1]);
+            const s = Math.sin(dLat / 2) ** 2 +
+                Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.sin(dLng / 2) ** 2;
+            return 2 * R * Math.asin(Math.sqrt(s));
+        }
+
+        function bearingDeg(a, b) {
+            const toRad = d => d * Math.PI / 180, toDeg = r => r * 180 / Math.PI;
+            const y = Math.sin(toRad(b[1] - a[1])) * Math.cos(toRad(b[0]));
+            const x = Math.cos(toRad(a[0])) * Math.sin(toRad(b[0])) -
+                Math.sin(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.cos(toRad(b[1] - a[1]));
+            return (toDeg(Math.atan2(y, x)) + 360) % 360;
+        }
+
+        function addDirectionChevrons(layer, points) {
+            // Encoded polylines are ordered start -> finish, so bearings are real
+            // travel direction. Cap chevron count by widening spacing on long routes.
+            let total = 0;
+            for (let i = 1; i < points.length; i++) total += haversineM(points[i - 1], points[i]);
+            if (total < 2000) return;
+            const spacing = Math.max(400, total / 24);
+            let acc = 0, next = spacing;
+            for (let i = 1; i < points.length; i++) {
+                acc += haversineM(points[i - 1], points[i]);
+                while (acc >= next) {
+                    const deg = bearingDeg(points[i - 1], points[i]).toFixed(1);
+                    L.marker(points[i], {
+                        interactive: false,
+                        icon: L.divIcon({
+                            className: '',
+                            iconSize: [16, 16],
+                            iconAnchor: [8, 8],
+                            html: `<svg width="16" height="16" viewBox="0 0 24 24" style="transform: rotate(${deg}deg)"><path d="M5 16l7-8 7 8" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>`
+                        })
+                    }).addTo(layer);
+                    next += spacing;
+                }
+            }
+        }
+
+        let elevToken = 0;
+        let elevSeries = null;   // { points, dists, totalDist } for the chart currently shown
+        let elevMarker = null;   // map dot synced with chart hover
+
+        function showElevDot(frac) {
+            if (!elevSeries || !modalMap || !modalRouteLayer) return;
+            const target = frac * elevSeries.totalDist;
+            let lo = 0, hi = elevSeries.dists.length - 1;
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (elevSeries.dists[mid] < target) lo = mid + 1; else hi = mid;
+            }
+            if (!elevMarker) {
+                elevMarker = L.circleMarker(elevSeries.points[lo], {
+                    radius: 6, color: '#ffffff', weight: 2, fillColor: '#fc4c02', fillOpacity: 1
+                }).addTo(modalRouteLayer);
+            } else {
+                elevMarker.setLatLng(elevSeries.points[lo]);
+            }
+        }
+
+        function hideElevDot() {
+            if (elevMarker) { elevMarker.remove(); elevMarker = null; }
+        }
+
+        async function loadElevationProfile(points, elevGain, token) {
+            elevSeries = null;
+            hideElevDot();
+            const panel = document.getElementById('elevPanel');
+            const chartBox = document.getElementById('elevChart');
+            panel.classList.remove('hidden');
+            chartBox.innerHTML = '<p class="text-xs text-gray-500 text-center pt-10">Loading elevation profile…</p>';
+            try {
+                const step = Math.max(1, Math.floor(points.length / 150));
+                const sampled = points.filter((_, i) => i % step === 0);
+                const elevations = [];
+                for (let i = 0; i < sampled.length; i += 100) {
+                    const chunk = sampled.slice(i, i + 100);
+                    const lats = chunk.map(p => p[0].toFixed(5)).join(',');
+                    const lngs = chunk.map(p => p[1].toFixed(5)).join(',');
+                    const resp = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`);
+                    if (!resp.ok) throw new Error(`elevation API ${resp.status}`);
+                    const data = await resp.json();
+                    elevations.push(...data.elevation);
+                }
+                if (token !== elevToken) return;
+                if (elevations.length !== sampled.length) throw new Error('incomplete elevation data');
+                renderElevationChart(sampled, elevations, elevGain);
+            } catch (e) {
+                if (token !== elevToken) return;
+                chartBox.innerHTML = '<p class="text-xs text-gray-500 text-center pt-10">Elevation profile unavailable right now.</p>';
+            }
+        }
+
+        function renderElevationChart(points, elevations, elevGain) {
+            const svgEl = () => document.getElementById('elevSvg');
+            const moveCursor = e => {
+                const svg = svgEl();
+                if (!svg) return;
+                const rect = svg.getBoundingClientRect();
+                const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                const cursor = document.getElementById('elevCursor');
+                if (cursor) {
+                    cursor.setAttribute('x1', frac * 600);
+                    cursor.setAttribute('x2', frac * 600);
+                    cursor.setAttribute('visibility', 'visible');
+                }
+                showElevDot(frac);
+            };
+            const leaveCursor = () => {
+                const cursor = document.getElementById('elevCursor');
+                if (cursor) cursor.setAttribute('visibility', 'hidden');
+                hideElevDot();
+            };
+            const W = 600, H = 100, PADY = 8;
+            const dists = [0];
+            for (let i = 1; i < points.length; i++) dists.push(dists[i - 1] + haversineM(points[i - 1], points[i]));
+            const totalDist = dists[dists.length - 1] || 1;
+            const minE = Math.min(...elevations), maxE = Math.max(...elevations);
+            const span = Math.max(1, maxE - minE);
+            const pts = elevations.map((e, i) =>
+                `${(dists[i] / totalDist * W).toFixed(1)},${(H - PADY - (e - minE) / span * (H - 2 * PADY)).toFixed(1)}`);
+            document.getElementById('elevChart').innerHTML = `
+                <svg id="elevSvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="w-full" style="height: calc(100% - 16px)">
+                    <polygon points="0,${H} ${pts.join(' ')} ${W},${H}" fill="rgba(252,76,2,0.25)"></polygon>
+                    <polyline points="${pts.join(' ')}" fill="none" stroke="#fc4c02" stroke-width="1.5"></polyline>
+                    <line id="elevCursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" visibility="hidden" pointer-events="none"></line>
+                </svg>
+                <div class="flex justify-between text-[10px] text-gray-500 font-mono px-0.5">
+                    <span>${minE} m</span><span>${(totalDist / 1000).toFixed(1)} km</span><span>${maxE} m</span>
+                </div>`;
+            document.getElementById('elevStats').innerText =
+                `↑ ${Math.round(parseFloat(elevGain) || maxE - minE)} m gain · ${minE}–${maxE} m`;
+            elevSeries = { points: points, dists: dists, totalDist: totalDist };
+            const svg = document.getElementById('elevSvg');
+            svg.addEventListener('mousemove', moveCursor);
+            svg.addEventListener('mouseleave', leaveCursor);
+        }
+
+        function openMapModal(name, polylineStr, elevGain) {
             document.getElementById('modalRouteName').innerText = name;
             document.getElementById('mapModal').classList.remove('hidden');
-            
+
             const container = document.getElementById('modalMapContainer');
             if (!modalMap) {
                 modalMap = L.map(container, { attributionControl: false });
                 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(modalMap);
-            } else {
-                modalMap.eachLayer(layer => {
-                    if (layer instanceof L.Polyline) modalMap.removeLayer(layer);
-                });
             }
+            if (modalRouteLayer) {
+                modalMap.removeLayer(modalRouteLayer);
+                modalRouteLayer = null;
+            }
+            hideElevDot();
+            elevMarker = null;
+            elevSeries = null;
 
             const points = decodePolyline(polylineStr);
             if (points.length) {
-                const polylineLayer = L.polyline(points, { color: '#fc4c02', weight: 4, opacity: 0.9 }).addTo(modalMap);
+                modalRouteLayer = L.layerGroup().addTo(modalMap);
+                const polylineLayer = L.polyline(points, { color: '#fc4c02', weight: 4, opacity: 0.9 }).addTo(modalRouteLayer);
+                addDirectionChevrons(modalRouteLayer, points);
                 modalMap.fitBounds(polylineLayer.getBounds(), { padding: [20, 20] });
+            }
+            const token = ++elevToken;
+            if (points.length >= 2) {
+                loadElevationProfile(points, elevGain, token);
+            } else {
+                document.getElementById('elevPanel').classList.add('hidden');
             }
             setTimeout(() => modalMap.invalidateSize(), 100);
         }
@@ -566,8 +726,9 @@ ROUTES_TEMPLATE = """
             const card = trigger.closest('.route-card');
             const name = card?.querySelector('.route-name')?.innerText?.trim() || 'Route Map';
             const polyline = card?.querySelector('[data-polyline]')?.dataset?.polyline;
+            const elevation = card?.querySelector('[data-polyline]')?.dataset?.elevation;
             if (polyline) {
-                openMapModal(name, polyline);
+                openMapModal(name, polyline, elevation);
             }
         });
 
@@ -659,7 +820,8 @@ ROUTES_TEMPLATE = """
             return `
                 <div class="route-card flex flex-col sm:flex-row gap-4 p-4 hover:bg-gray-700/20 transition">
                     <div class="relative route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 overflow-hidden ${route.polyline ? 'cursor-pointer hover:border-orange-500 transition expand-map-el' : ''}"
-                         ${route.polyline ? `data-polyline="${esc(route.polyline)}"` : ''}>
+                         ${route.polyline ? `data-polyline="${esc(route.polyline)}"` : ''}
+                         ${route.elevation_gain !== null && route.elevation_gain !== undefined ? `data-elevation="${route.elevation_gain}"` : ''}>
                         ${route.polyline ? `
                         <div class="absolute bottom-2 right-2 z-[400] bg-gray-900/80 text-orange-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-600 shadow">
                             Click to expand
