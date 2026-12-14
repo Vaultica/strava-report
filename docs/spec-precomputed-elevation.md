@@ -110,10 +110,109 @@ then swaps the profile's data source and adds the POI overlay on top.
 
 ## 9. Open questions
 
-- RWGPS: confirm native elevation endpoint/field (spike).
+- RWGPS: confirm native elevation endpoint/field (spike — runbook in §10).
 - Should `elevations_json` store full-resolution or the ~150-sample grid?
   (Recommend the grid — smaller, matches the chart, keeps tooltip math
   identical.)
 - Komoot recorded vs planned tours: recorded tours also carry `alt`? (Only
   planned tours are synced today; if recorded sync is added later, the same
   path applies.)
+
+---
+
+## 10. Appendix: RWGPS elevation spike runbook
+
+**Purpose:** resolve the §9 open question — confirm that the RWGPS route
+detail endpoint (`GET /api/v1/routes/{id}.json`, already called by
+`fetch_route_detail()` in `get_ridewithgps_routes.py`) carries per-point
+elevation on *our* routes, and decide between priority 3 (native) and
+priority 4 (Open-Meteo backfill) for the RWGPS source.
+
+**Prior evidence (docs/community, not yet verified on our account):** the
+detail response is reported to include a `track_points` array with per-point
+elevation:
+
+```
+track_points[]: { x: lng, y: lat, e: elevation (m), d: cumulative distance (m), S, R }
+```
+
+Independent integrations (gpx-rider, ride-optimizer) parse `track_points.e`
+from this exact endpoint, one reporting "8786 points in the sample, no
+missing elevations". The spike is therefore confirmatory, not exploratory.
+
+### Prerequisites (all already in place — zero new setup)
+
+1. **Credentials:** the existing `rwgps_credentials` Secret Manager secret
+   (`api_key` + `auth_token`) — the same secret the pipeline uses. No new
+   secrets, no new auth.
+2. **Test route IDs:** 2–3 routes from the QA landing table, ideally one
+   flat and one hilly so values can be sanity-checked against
+   `elevation_gain`:
+
+   ```bash
+   bq query --use_legacy_sql=false \
+     'SELECT id, name, distance, elevation_gain
+      FROM `secret-compass-181513.strava_qa.rwgps_routes`
+      ORDER BY elevation_gain DESC LIMIT 5'
+   ```
+
+3. **The probe:** a ~30-line throwaway script. Per the repo's standing
+   pattern it lives in `/tmp` and is **never committed** (it references a
+   local credentials file). Use the file-based credential pattern (avoids
+   the zsh special-character mangling seen with inline env vars), and write
+   the script to a file rather than piping a heredoc into `python3 -`
+   (stdin gotcha: heredoc-piped scripts cannot read further stdin).
+
+### Probe (copy-paste)
+
+```bash
+# 1. Pull credentials to a temp file
+gcloud secrets versions access latest --secret=rwgps_credentials \
+  --project=secret-compass-181513 > /tmp/rwgps_creds.json
+
+# 2. Write the probe to /tmp
+cat > /tmp/spike_rwgps_elevation.py <<'PY'
+import json, sys, requests
+
+creds = json.load(open(sys.argv[1]))
+auth = (creds['api_key'], creds['auth_token'])
+
+for rid in sys.argv[2:]:
+    r = requests.get(f'https://ridewithgps.com/api/v1/routes/{rid}.json',
+                     auth=auth, timeout=30)
+    r.raise_for_status()
+    route = r.json().get('route') or r.json()
+    tps = route.get('track_points') or []
+    e_vals = [tp['e'] for tp in tps if tp.get('e') is not None]
+    elev_keys = [k for k in route if 'elev' in k.lower()]
+    print(f"\nroute {rid}: {route.get('name')!r}")
+    print(f"  elevation-ish keys at top level: {elev_keys}")
+    print(f"  track_points: {len(tps)}, with non-null e: {len(e_vals)}")
+    if e_vals:
+        print(f"  elev min/max: {min(e_vals):.0f}/{max(e_vals):.0f} m  "
+              f"(route elevation_gain field: {route.get('elevation_gain')})")
+PY
+
+# 3. Run against the picked route IDs
+python3 /tmp/spike_rwgps_elevation.py /tmp/rwgps_creds.json <id1> <id2> <id3>
+
+# 4. Clean up the credentials file immediately
+rm /tmp/rwgps_creds.json
+```
+
+### Interpreting the result
+
+| Probe output | Verdict | Consequence for the build |
+|---|---|---|
+| `track_points: N, with non-null e: N` on all sampled routes | **Priority 3 confirmed** | RWGPS routes get native elevation at ingest; Open-Meteo shrinks to an edge-case-only path; `get_ridewithgps_routes.py` gains one small sampling function |
+| `e` present on some routes, null on others | **Partial** | Same build, but the backfill script only targets the null rows |
+| `track_points` absent or all-null `e` | **Spike fails** | All RWGPS routes go through the paced Open-Meteo backfill (~344 routes × ~2 calls ≈ 700 calls ≈ 6–7 min at 1.1 s pacing — the design already absorbs this) |
+
+**Extra check while reading the output:** whether `e` looks like true native
+altitude vs DEM-filled values — min/max against the route's stated
+`elevation_gain` is the quick tell (e.g. a flat route reporting
+min 0 m / max 0 m would be suspicious).
+
+**After the spike:** fold the verdict into this spec (resolve the §9 RWGPS
+question, and drop priority 4 to edge-case-only or bulk depending on the
+outcome) before starting the combined POI + elevation build (§8).
