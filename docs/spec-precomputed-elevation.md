@@ -31,7 +31,7 @@ Elevation samples become stored data with a per-source priority:
 |---|---|---|---|
 | 1 | **Komoot native `alt`** | Already in every tour coordinate response and currently **discarded** when encoding the polyline. Persist at ingest | **Zero calls** |
 | 2 | **Strava altitude stream** | `GET /routes/{id}/streams` returns an official altitude stream; fetch alongside the polyline in `get_strava_routes.py` | ~1 call/route, ingest only, existing auth |
-| 3 | **RWGPS native** (to verify) | Check route detail for an elevation payload (`elevation_serialized` or similar) | ingest only |
+| 3 | **RWGPS native `track_points[].e`** | Route detail (`GET /routes/{id}.json`, already fetched) carries per-point elevation — **confirmed by the §10 spike**; sample at ingest | zero new calls |
 | 4 | **Open-Meteo backfill** | Same sampling as today (≤150–200 pts, ≤2 requests), but **at ingest** with 1.1 s pacing and the pipeline's existing retry/budget patterns | one-time per route, ~40/hr worst case |
 | 5 | Runtime Open-Meteo | **Fallback only** for rows with no stored elevation (keeps today's behaviour as degradation) | unchanged |
 
@@ -57,8 +57,10 @@ Elevation samples become stored data with a per-source priority:
   `elevations_json` from Komoot data (priority 1). No new API calls.
 - `get_strava_routes.py`: fetch the altitude stream when the route is fetched
   anyway; sample to the standard grid; write `elevations_json` (priority 2).
-- `get_ridewithgps_routes.py`: verify native availability; otherwise fall
-  through to backfill (priority 3/4).
+- `get_ridewithgps_routes.py`: sample `track_points[].e` from the route
+  detail already fetched (priority 3, confirmed by §10 — no new API calls);
+  when the array is absent or all-null (routes imported without elevation),
+  fall through to backfill (priority 4).
 - Backfill (one-time, existing rows): paced script — for each row with NULL
   `elevations_json`, decode `coords_json`, sample, call Open-Meteo (~2 calls),
   update the row. ~564 routes ≈ 10–15 min at 1.1 s pacing. Can reuse the
@@ -91,7 +93,8 @@ Elevation samples become stored data with a per-source priority:
 
 ## 7. Rollout plan
 
-1. Verify RWGPS elevation availability in the API docs (1 spike task).
+1. ~~Verify RWGPS elevation availability in the API docs (1 spike task).~~
+   **Done** — native `track_points[].e` confirmed (§10).
 2. Migration: ALTER landing tables (QA step, prod step).
 3. Pipeline changes + tests (sample-grid contract, Komoot `alt` persistence,
    Strava stream sampling, backfill pacing).
@@ -110,7 +113,8 @@ then swaps the profile's data source and adds the POI overlay on top.
 
 ## 9. Open questions
 
-- RWGPS: confirm native elevation endpoint/field (spike — runbook in §10).
+- RWGPS: confirm native elevation endpoint/field — **resolved**: native
+  `track_points[].e` confirmed on our routes (§10 Result).
 - Should `elevations_json` store full-resolution or the ~150-sample grid?
   (Recommend the grid — smaller, matches the chart, keeps tooltip math
   identical.)
@@ -216,3 +220,24 @@ min 0 m / max 0 m would be suspicious).
 **After the spike:** fold the verdict into this spec (resolve the §9 RWGPS
 question, and drop priority 4 to edge-case-only or bulk depending on the
 outcome) before starting the combined POI + elevation build (§8).
+
+### Result (2026-12-14) — Verdict: **Partial, priority 3 confirmed**
+
+Probed 7 routes from `strava_qa.rwgps_routes` (mix of hilly/flat):
+
+- Native per-point elevation is **present and plausible on every route that
+  has elevation data** (min/max consistent with terrain and stated
+  `elevation_gain`; not DEM-flat).
+- The only all-null cases were 3 "West Coast & Dordogne" routes — the same
+  routes whose `elevation_gain` is 0 in the landing table, i.e. **routes
+  imported without elevation**, not an API limitation. All-null `e`
+  correlates 1:1 with `elevation_gain = 0`.
+- Consequence: Open-Meteo backfill (priority 4) drops from ~700 calls to
+  **edge-case-only** — today just those ~3 routes (~6 calls).
+
+**Build note (refinement of the spike's suggested pre-check):** since the
+route detail is already in hand at ingest, prefer checking the actual
+sampled `e` values (native if any non-null, else backfill) rather than
+routing on `elevation_gain = 0` — a genuinely flat route with true 0 gain
+should still keep its (correct) native samples, and the heuristic is
+unnecessary when the data is already fetched.
