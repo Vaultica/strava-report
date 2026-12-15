@@ -42,18 +42,26 @@ def dataset(target):
 
 def missing_rows(client, ds, limit):
   query = f"""
-      SELECT table_name, id, coords_json
+      SELECT table_name, id, coords_json, elevations_json
       FROM (
-        SELECT 'new_routes' AS table_name, id, coords_json
-          FROM `{PROJECT_ID}.{ds}.new_routes`
-        UNION ALL
-        SELECT 'rwgps_routes', id, coords_json
-          FROM `{PROJECT_ID}.{ds}.rwgps_routes`
-        UNION ALL
-        SELECT 'komoot_routes', id, coords_json
-          FROM `{PROJECT_ID}.{ds}.komoot_routes`
+        SELECT table_name, id, coords_json, elevations_json, fetched_at,
+               -- Latest fetch per id across the whole table (pre-filter), so
+               -- stale history duplicates are skipped but current rows heal.
+               max(fetched_at) OVER (PARTITION BY table_name, id) AS latest_fetched
+        FROM (
+          SELECT 'new_routes' AS table_name, CAST(id AS STRING) AS id, coords_json,
+                 elevations_json, fetched_at
+            FROM `{PROJECT_ID}.{ds}.new_routes`
+          UNION ALL
+          SELECT 'rwgps_routes', id, coords_json, elevations_json, fetched_at
+            FROM `{PROJECT_ID}.{ds}.rwgps_routes`
+          UNION ALL
+          SELECT 'komoot_routes', id, coords_json, elevations_json, fetched_at
+            FROM `{PROJECT_ID}.{ds}.komoot_routes`
+        )
       )
       WHERE elevations_json IS NULL AND coords_json IS NOT NULL
+        AND fetched_at = latest_fetched
       {'LIMIT @limit' if limit else ''}
   """
   params = ([bigquery.ScalarQueryParameter('limit', 'INT64', limit)] if limit else [])
@@ -104,11 +112,14 @@ def open_meteo_elevations(coords):
         'latitude': ','.join(f'{lat:.5f}' for lat, _ in chunk),
         'longitude': ','.join(f'{lng:.5f}' for _, lng in chunk),
     }
-    response = requests.get(OPEN_METEO, params=params, timeout=30)
-    if response.status_code == 429:
-      print('  Open-Meteo rate limited; waiting 60s')
-      time.sleep(60)
+    response = None
+    for attempt in range(5):
       response = requests.get(OPEN_METEO, params=params, timeout=30)
+      if response.status_code != 429:
+        break
+      wait = 60 * (attempt + 1)
+      print(f'  Open-Meteo rate limited; waiting {wait}s', flush=True)
+      time.sleep(wait)
     response.raise_for_status()
     elevations.extend(response.json().get('elevation') or [])
     if i + BATCH_SIZE < len(coords):
@@ -117,11 +128,10 @@ def open_meteo_elevations(coords):
 
 
 def update_row(client, ds, table, route_id, elevations_json):
-  id_cast = 'STRING' if table != 'new_routes' else 'INT64'
   client.query(f"""
       UPDATE `{PROJECT_ID}.{ds}.{table}`
       SET elevations_json = @elev
-      WHERE CAST(id AS {id_cast}) = @id
+      WHERE CAST(id AS STRING) = @id
   """, job_config=bigquery.QueryJobConfig(query_parameters=[
       bigquery.ScalarQueryParameter('elev', 'STRING', elevations_json),
       bigquery.ScalarQueryParameter('id', 'STRING', str(route_id)),
@@ -140,12 +150,16 @@ def main():
   for row in rows:
     table, route_id = row['table_name'], row['id']
     elevations_json = None
-    if table == 'new_routes':
-      if token is None:
-        token = get_valid_token()
-      elevations_json = strava_elevations(row['coords_json'], token, route_id)
-    if elevations_json is None:
-      elevations_json = open_meteo_elevations(sampled_coords(row['coords_json']))
+    try:
+      if table == 'new_routes':
+        if token is None:
+          token = get_valid_token()
+        elevations_json = strava_elevations(row['coords_json'], token, route_id)
+      if elevations_json is None:
+        elevations_json = open_meteo_elevations(sampled_coords(row['coords_json']))
+    except Exception as exc:
+      print(f'  [{table}] {route_id}: FAILED ({exc}); skipped', flush=True)
+      continue
     if args.dry_run:
       print(f'  [{table}] {route_id}: would store {len(elevations_json)} bytes')
     elif elevations_json:
