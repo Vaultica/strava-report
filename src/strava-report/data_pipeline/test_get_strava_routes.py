@@ -8,6 +8,8 @@ import pandas as pd
 import geocoding
 import get_strava_routes as app
 
+TEST_TOKEN = "test-token"  # dummy bearer value; never a real credential
+
 
 class TestRouteFetching(unittest.TestCase):
 
@@ -120,7 +122,7 @@ class TestTransformRoutes(unittest.TestCase):
         {"id": 2, "name": "No Map Route", "type": 2, "private": True},
     ]
 
-    df = app.transform_routes(raw_routes, app.MY_COLS)
+    df = app.transform_routes(raw_routes, app.MY_COLS, TEST_TOKEN)
 
     self.assertIsInstance(df, pd.DataFrame)
     self.assertEqual(list(df.columns), app.MY_COLS)
@@ -177,7 +179,7 @@ class TestMainFlow(unittest.TestCase):
 
     mock_fetch.assert_called_once_with("fake_token", 12345, num_routes=100)
     mock_transform.assert_called_once_with(
-        [{"id": 1}], app.MY_COLS, known_enrichment={}, max_enrich=20
+        [{"id": 1}], app.MY_COLS, "fake_token", known_enrichment={}, max_enrich=20
     )
     mock_load.assert_called_once_with(mock_df, if_exists="append")
 
@@ -208,7 +210,7 @@ class TestMainFlow(unittest.TestCase):
 
     mock_known.assert_not_called()
     mock_transform.assert_called_once_with(
-        [{"id": 1}], app.MY_COLS, known_enrichment={}, max_enrich=None
+        [{"id": 1}], app.MY_COLS, "fake_token", known_enrichment={}, max_enrich=None
     )
 
 
@@ -251,7 +253,7 @@ class TestEnrichmentReuse(unittest.TestCase):
   }
 
   def test_unchanged_route_reuses_stored_enrichment(self):
-    df = app.transform_routes([self.RAW_ROUTE], app.MY_COLS, self.KNOWN)
+    df = app.transform_routes([self.RAW_ROUTE], app.MY_COLS, TEST_TOKEN, self.KNOWN)
 
     row = df.iloc[0]
     self.assertEqual(row["surface"], "mostly_paved")
@@ -262,7 +264,7 @@ class TestEnrichmentReuse(unittest.TestCase):
 
   def test_edited_route_is_reenriched(self):
     edited = dict(self.RAW_ROUTE, updated_at="2020-01-01T00:00:00Z")
-    df = app.transform_routes([edited], app.MY_COLS, self.KNOWN)
+    df = app.transform_routes([edited], app.MY_COLS, TEST_TOKEN, self.KNOWN)
 
     row = df.iloc[0]
     self.assertEqual(row["surface"], "mostly_unpaved")
@@ -270,7 +272,7 @@ class TestEnrichmentReuse(unittest.TestCase):
     self.assertEqual(row["city"], "Richmond")
 
   def test_unknown_route_is_enriched(self):
-    df = app.transform_routes([self.RAW_ROUTE], app.MY_COLS, {})
+    df = app.transform_routes([self.RAW_ROUTE], app.MY_COLS, TEST_TOKEN, {})
 
     row = df.iloc[0]
     self.assertEqual(row["surface"], "mostly_unpaved")
@@ -278,7 +280,7 @@ class TestEnrichmentReuse(unittest.TestCase):
 
   def test_max_enrich_defers_unknowns_past_cap(self):
     routes = [dict(self.RAW_ROUTE, id=i) for i in (1, 2, 3)]
-    df = app.transform_routes(routes, app.MY_COLS, {}, max_enrich=2)
+    df = app.transform_routes(routes, app.MY_COLS, TEST_TOKEN, {}, max_enrich=2)
 
     self.assertEqual(df.iloc[0]["surface"], "mostly_unpaved")
     self.assertEqual(df.iloc[1]["surface"], "mostly_unpaved")
@@ -287,7 +289,7 @@ class TestEnrichmentReuse(unittest.TestCase):
 
   def test_max_enrich_cap_does_not_count_reused_routes(self):
     routes = [dict(self.RAW_ROUTE, id=i) for i in (1263727, 1, 2, 3)]
-    df = app.transform_routes(routes, app.MY_COLS, self.KNOWN, max_enrich=2)
+    df = app.transform_routes(routes, app.MY_COLS, TEST_TOKEN, self.KNOWN, max_enrich=2)
 
     self.assertEqual(df.iloc[0]["surface"], "mostly_paved")
     self.assertEqual(df.iloc[1]["surface"], "mostly_unpaved")
@@ -296,7 +298,7 @@ class TestEnrichmentReuse(unittest.TestCase):
 
   def test_max_enrich_none_is_unlimited(self):
     routes = [dict(self.RAW_ROUTE, id=i) for i in (1, 2, 3)]
-    df = app.transform_routes(routes, app.MY_COLS, {}, max_enrich=None)
+    df = app.transform_routes(routes, app.MY_COLS, TEST_TOKEN, {}, max_enrich=None)
 
     self.assertEqual(df["surface"].notna().sum(), 3)
 

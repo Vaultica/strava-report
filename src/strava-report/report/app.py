@@ -767,23 +767,37 @@ ROUTES_TEMPLATE = """
             if (elevMarker) { elevMarker.remove(); elevMarker = null; }
         }
 
-        async function loadElevationProfile(points, elevGain, token, surfaces) {
+        async function loadElevationProfile(points, elevGain, token, surfaces, storedElevations) {
             elevSeries = null;
             hideElevDot();
             const panel = document.getElementById('elevPanel');
             const chartBox = document.getElementById('elevChart');
             panel.classList.remove('hidden');
+            // Precomputed path: stored samples land at exactly the positions
+            // this client sampling produces, so render instantly when the
+            // counts line up; otherwise fall back to the runtime API.
+            const step = Math.max(1, Math.floor(points.length / 150));
+            const sampled = points.filter((_, i) => i % step === 0);
+            if (Array.isArray(storedElevations) && storedElevations.length === sampled.length) {
+                renderElevationChart(sampled, storedElevations, elevGain, { fullPoints: points, step, surfaces });
+                return;
+            }
             chartBox.innerHTML = '<p class="text-xs text-gray-500 text-center pt-10">Loading elevation profile…</p>';
             try {
-                const step = Math.max(1, Math.floor(points.length / 150));
-                const sampled = points.filter((_, i) => i % step === 0);
                 const elevations = [];
                 for (let i = 0; i < sampled.length; i += 100) {
                     const chunk = sampled.slice(i, i + 100);
                     const lats = chunk.map(p => p[0].toFixed(5)).join(',');
                     const lngs = chunk.map(p => p[1].toFixed(5)).join(',');
-                    const resp = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`);
-                    if (!resp.ok) throw new Error(`elevation API ${resp.status}`);
+                    // no-store: never let the browser cache a transient 429
+                    // (it would otherwise keep "failing" after the limit resets).
+                    const resp = await fetch(
+                        `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`,
+                        { cache: 'no-store' });
+                    if (!resp.ok) {
+                        const retryAfter = resp.headers.get('Retry-After');
+                        throw new Error(`elevation API ${resp.status}${retryAfter ? ` \u2014 retry in ${retryAfter}s` : ''}`);
+                    }
                     const data = await resp.json();
                     elevations.push(...data.elevation);
                 }
@@ -792,7 +806,10 @@ ROUTES_TEMPLATE = """
                 renderElevationChart(sampled, elevations, elevGain, { fullPoints: points, step, surfaces });
             } catch (e) {
                 if (token !== elevToken) return;
-                chartBox.innerHTML = '<p class="text-xs text-gray-500 text-center pt-10">Elevation profile unavailable right now.</p>';
+                // Surface the underlying cause so failures are diagnosable
+                // (API error vs network block vs a rendering bug).
+                console.error('Elevation profile failed:', e);
+                chartBox.innerHTML = `<p class="text-xs text-gray-500 text-center pt-10">Elevation profile unavailable right now. <span class="text-gray-600">(${esc(String(e && e.message || e))})</span></p>`;
             }
         }
 
@@ -888,19 +905,59 @@ ROUTES_TEMPLATE = """
             const totalDist = dists[dists.length - 1] || 1;
             const minE = Math.min(...elevations), maxE = Math.max(...elevations);
             const span = Math.max(1, maxE - minE);
-            const pts = elevations.map((e, i) =>
-                `${(dists[i] / totalDist * W).toFixed(1)},${(H - PADY - (e - minE) / span * (H - 2 * PADY)).toFixed(1)}`);
+            const yOf = e => (H - PADY - (e - minE) / span * (H - 2 * PADY)).toFixed(1);
+            const pts = elevations.map((e, i) => `${(dists[i] / totalDist * W).toFixed(1)},${yOf(e)}`);
+
+            // Dotted horizontal gridlines at round elevations (100/200/500 m
+            // spacing chosen from the profile's elevation range).
+            const gridStep = span <= 150 ? 50 : span <= 400 ? 100 : span <= 1000 ? 200 : 500;
+            const grid = [];
+            for (let e = Math.ceil(minE / gridStep) * gridStep; e <= maxE; e += gridStep) {
+                const y = yOf(e);
+                grid.push(`<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#6b7280" stroke-width="0.5" stroke-dasharray="1 4" pointer-events="none"></line>`);
+                grid.push(`<text x="3" y="${y - 2}" font-size="6" fill="#9ca3af" pointer-events="none">${e} m</text>`);
+            }
+
             const hasSurfaces = !!(meta && meta.surfaces && meta.surfaces.length);
+            // Colour the profile stroke per Komoot surface segment: sample i
+            // maps to full coordinate index i*step, so surface ranges project
+            // onto samples directly. Paved = solid orange, unpaved = dashed
+            // bronze, unclassified = thin dashed grey.
+            let profileStrokes = `<polyline points="${pts.join(' ')}" fill="none" stroke="#fc4c02" stroke-width="1.5"></polyline>`;
+            if (hasSurfaces) {
+                const segs = meta.surfaces;
+                let si = 0;
+                const runs = [];
+                for (let i = 0; i < pts.length; i++) {
+                    const fullIdx = i * (meta.step || 1);
+                    while (si < segs.length && fullIdx >= segs[si][1]) si++;
+                    const value = (si < segs.length && fullIdx >= segs[si][0]) ? segs[si][2] : null;
+                    if (runs.length && runs[runs.length - 1].value === value) {
+                        runs[runs.length - 1].idx.push(i);
+                    } else {
+                        runs.push({ value, idx: [i] });
+                    }
+                }
+                profileStrokes = runs.filter(r => r.idx.length > 1).map(r => {
+                    const p = r.idx.map(i => pts[i]).join(' ');
+                    return PAVED_SURFACE_VALUES.has(r.value)
+                        ? `<polyline points="${p}" fill="none" stroke="#fc4c02" stroke-width="1.5"></polyline>`
+                        : UNPAVED_SURFACE_VALUES.has(r.value)
+                            ? `<polyline points="${p}" fill="none" stroke="#b45309" stroke-width="2" stroke-dasharray="4 3"></polyline>`
+                            : `<polyline points="${p}" fill="none" stroke="#9ca3af" stroke-width="1" stroke-dasharray="1 3"></polyline>`;
+                }).join('');
+            }
             const legend = hasSurfaces ? `
                 <div class="flex gap-3 text-[10px] text-gray-400 px-0.5 pb-0.5">
                     <span class="flex items-center gap-1"><span class="inline-block w-4 h-0.5" style="background:#fc4c02"></span>paved</span>
-                    <span class="flex items-center gap-1"><span class="inline-block w-4 border-t-2 border-dashed" style="border-color:#fbbf24"></span>unpaved</span>
+                    <span class="flex items-center gap-1"><span class="inline-block w-4 border-t-2 border-dashed" style="border-color:#b45309"></span>unpaved</span>
                 </div>` : '';
             document.getElementById('elevChart').innerHTML = `
                 ${legend}
                 <svg id="elevSvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="w-full" style="height: calc(100% - ${hasSurfaces ? 32 : 16}px)">
+                    ${grid.join('')}
                     <polygon points="0,${H} ${pts.join(' ')} ${W},${H}" fill="rgba(252,76,2,0.25)"></polygon>
-                    <polyline points="${pts.join(' ')}" fill="none" stroke="#fc4c02" stroke-width="1.5"></polyline>
+                    ${profileStrokes}
                     <line id="elevCursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" visibility="hidden" pointer-events="none"></line>
                 </svg>
                 <div class="flex justify-between text-[10px] text-gray-500 font-mono px-0.5">
@@ -921,7 +978,7 @@ ROUTES_TEMPLATE = """
             svg.addEventListener('mouseleave', leaveCursor);
         }
 
-        function openMapModal(name, polylineStr, elevGain, surfaces) {
+        function openMapModal(name, polylineStr, elevGain, surfaces, storedElevations) {
             document.getElementById('modalRouteName').innerText = name;
             document.getElementById('mapModal').classList.remove('hidden');
 
@@ -951,7 +1008,7 @@ ROUTES_TEMPLATE = """
                         const style = PAVED_SURFACE_VALUES.has(value)
                             ? { color: '#fc4c02', weight: 4, opacity: 0.9 }
                             : UNPAVED_SURFACE_VALUES.has(value)
-                                ? { color: '#fbbf24', weight: 4, opacity: 0.9, dashArray: '2 7' }
+                                ? { color: '#b45309', weight: 4, opacity: 0.95, dashArray: '2 7' }
                                 : { color: '#9ca3af', weight: 3, opacity: 0.8, dashArray: '2 7' };
                         L.polyline(segPts, style).addTo(modalRouteLayer);
                         segPts.forEach(p => allPts.push(p));
@@ -969,7 +1026,7 @@ ROUTES_TEMPLATE = """
             }
             const token = ++elevToken;
             if (points.length >= 2) {
-                loadElevationProfile(points, elevGain, token, surfaces || null);
+                loadElevationProfile(points, elevGain, token, surfaces || null, storedElevations || null);
             } else {
                 document.getElementById('elevPanel').classList.add('hidden');
             }
@@ -996,8 +1053,12 @@ ROUTES_TEMPLATE = """
             if (polyEl?.dataset?.surfaces) {
                 try { surfaces = JSON.parse(polyEl.dataset.surfaces); } catch (err) { surfaces = null; }
             }
+            let storedElevations = null;
+            if (polyEl?.dataset?.elevations) {
+                try { storedElevations = JSON.parse(polyEl.dataset.elevations); } catch (err) { storedElevations = null; }
+            }
             if (polyline) {
-                openMapModal(name, polyline, elevation, surfaces);
+                openMapModal(name, polyline, elevation, surfaces, storedElevations);
             }
         });
 
@@ -1091,7 +1152,8 @@ ROUTES_TEMPLATE = """
                     <div class="relative route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 overflow-hidden ${route.polyline ? 'cursor-pointer hover:border-orange-500 transition expand-map-el' : ''}"
                          ${route.polyline ? `data-polyline="${esc(route.polyline)}"` : ''}
                          ${route.elevation_gain !== null && route.elevation_gain !== undefined ? `data-elevation="${route.elevation_gain}"` : ''}
-                         ${route.surfaces_compact ? `data-surfaces="${esc(route.surfaces_compact)}"` : ''}>
+                         ${route.surfaces_compact ? `data-surfaces="${esc(route.surfaces_compact)}"` : ''}
+                         ${route.elevations ? `data-elevations="${esc(route.elevations)}"` : ''}>
                         ${route.polyline ? `
                         <div class="absolute bottom-2 right-2 z-[400] bg-gray-900/80 text-orange-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-600 shadow">
                             Click to expand
@@ -1560,7 +1622,7 @@ def routes():
             route_key, id, name, description, type, distance_km, elevation_gain,
             polyline, city, state, country, private, created_at, updated_at,
             source, type_label, external_url, surface_class, unpaved_pct,
-            surfaces_json{distance_select}
+            surfaces_json, elevations_json{distance_select}
         FROM `{ROUTES_TABLE}`
         WHERE {where_sql}
         ORDER BY {order_sql}
@@ -1588,6 +1650,9 @@ def routes():
         )
         row_dict["surface_label"] = SURFACE_CLASS_LABELS.get(row.surface_class)
         row_dict["surfaces_compact"] = compact_surfaces(row.surfaces_json)
+        # Precomputed elevation sample; stays a raw JSON string so the card
+        # can hand it to the profile chart without a round trip.
+        row_dict["elevations"] = row.elevations_json or None
         row_dict["is_gravel"] = (
             (row.unpaved_pct is not None and row.unpaved_pct >= 30)
             or row.surface_class in ("mixed", "mostly_unpaved")
