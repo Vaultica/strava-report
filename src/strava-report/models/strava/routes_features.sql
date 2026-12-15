@@ -29,6 +29,7 @@ with strava_raw as (
     country,
     private,
     cast(null as string)     as surfaces_json,
+    elevations_json,
     created_at,
     updated_at
   from {{ source('strava', 'new_routes') }}
@@ -60,6 +61,7 @@ with strava_raw as (
     country,
     private,
     cast(null as string)     as surfaces_json,
+    elevations_json,
     created_at,
     updated_at
   from {{ source('strava', 'rwgps_routes') }}
@@ -92,6 +94,7 @@ with strava_raw as (
     country,
     private,
     surfaces_json,
+    elevations_json,
     created_at,
     updated_at
   from {{ source('strava', 'komoot_routes') }}

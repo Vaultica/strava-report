@@ -15,6 +15,7 @@ import pandas_gbq as gbq
 import polyline
 import requests
 
+from elevation import sample_by_fraction, sampled_indexes
 from geocoding import reverse_geocode
 from strava_auth import PROJECT_ID, get_secret
 from surface_enrichment import enrich_route_surface
@@ -47,6 +48,7 @@ MY_COLS = [
     'elevation_gain',
     'polyline',
     'coords_json',
+    'elevations_json',
     'start_lat',
     'start_lng',
     'city',
@@ -70,6 +72,7 @@ TABLE_SCHEMA = [
     {'name': 'elevation_gain', 'type': 'FLOAT'},
     {'name': 'polyline', 'type': 'STRING'},
     {'name': 'coords_json', 'type': 'STRING'},
+    {'name': 'elevations_json', 'type': 'STRING'},
     {'name': 'start_lat', 'type': 'FLOAT'},
     {'name': 'start_lng', 'type': 'FLOAT'},
     {'name': 'city', 'type': 'STRING'},
@@ -268,6 +271,15 @@ def transform_routes(routes_raw, selected_columns, max_enrich=None):
     )
     city, state, country = reverse_geocode(start_lat, start_lng)
 
+    elevations_json = None
+    track_e = route.get('_track_e') or []
+    if points and len(track_e) >= 2:
+      # Native per-point elevation from the already-fetched route detail
+      # (§10 spike); None when the route was imported without elevation.
+      n = len(points)
+      fractions = [i / (n - 1) for i in sampled_indexes(n)]
+      elevations_json = sample_by_fraction(track_e, fractions)
+
     raw_type = route.get('activity_type') or route.get('type')
     if isinstance(raw_type, dict):
       raw_type = raw_type.get('name')
@@ -309,6 +321,7 @@ def transform_routes(routes_raw, selected_columns, max_enrich=None):
         ),
         'polyline': polyline_str,
         'coords_json': coords_json,
+        'elevations_json': elevations_json,
         'start_lat': start_lat,
         'start_lng': start_lng,
         'city': city,
@@ -389,6 +402,9 @@ def main():
         continue
     summary['polyline'] = fetch_route_polyline(credentials, route_id)
     detail = fetch_route_detail(credentials, route_id)
+    summary['_track_e'] = [
+        tp.get('e') for tp in (detail.get('track_points') or []) if isinstance(tp, dict)
+    ]
     for field in ('surface', 'unpaved_pct'):
       if summary.get(field) is None and detail.get(field) is not None:
         summary[field] = detail[field]

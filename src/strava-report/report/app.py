@@ -767,16 +767,23 @@ ROUTES_TEMPLATE = """
             if (elevMarker) { elevMarker.remove(); elevMarker = null; }
         }
 
-        async function loadElevationProfile(points, elevGain, token, surfaces) {
+        async function loadElevationProfile(points, elevGain, token, surfaces, storedElevations) {
             elevSeries = null;
             hideElevDot();
             const panel = document.getElementById('elevPanel');
             const chartBox = document.getElementById('elevChart');
             panel.classList.remove('hidden');
+            // Precomputed path: stored samples land at exactly the positions
+            // this client sampling produces, so render instantly when the
+            // counts line up; otherwise fall back to the runtime API.
+            const step = Math.max(1, Math.floor(points.length / 150));
+            const sampled = points.filter((_, i) => i % step === 0);
+            if (Array.isArray(storedElevations) && storedElevations.length === sampled.length) {
+                renderElevationChart(sampled, storedElevations, elevGain, { fullPoints: points, step, surfaces });
+                return;
+            }
             chartBox.innerHTML = '<p class="text-xs text-gray-500 text-center pt-10">Loading elevation profile…</p>';
             try {
-                const step = Math.max(1, Math.floor(points.length / 150));
-                const sampled = points.filter((_, i) => i % step === 0);
                 const elevations = [];
                 for (let i = 0; i < sampled.length; i += 100) {
                     const chunk = sampled.slice(i, i + 100);
@@ -971,7 +978,7 @@ ROUTES_TEMPLATE = """
             svg.addEventListener('mouseleave', leaveCursor);
         }
 
-        function openMapModal(name, polylineStr, elevGain, surfaces) {
+        function openMapModal(name, polylineStr, elevGain, surfaces, storedElevations) {
             document.getElementById('modalRouteName').innerText = name;
             document.getElementById('mapModal').classList.remove('hidden');
 
@@ -1019,7 +1026,7 @@ ROUTES_TEMPLATE = """
             }
             const token = ++elevToken;
             if (points.length >= 2) {
-                loadElevationProfile(points, elevGain, token, surfaces || null);
+                loadElevationProfile(points, elevGain, token, surfaces || null, storedElevations || null);
             } else {
                 document.getElementById('elevPanel').classList.add('hidden');
             }
@@ -1046,8 +1053,12 @@ ROUTES_TEMPLATE = """
             if (polyEl?.dataset?.surfaces) {
                 try { surfaces = JSON.parse(polyEl.dataset.surfaces); } catch (err) { surfaces = null; }
             }
+            let storedElevations = null;
+            if (polyEl?.dataset?.elevations) {
+                try { storedElevations = JSON.parse(polyEl.dataset.elevations); } catch (err) { storedElevations = null; }
+            }
             if (polyline) {
-                openMapModal(name, polyline, elevation, surfaces);
+                openMapModal(name, polyline, elevation, surfaces, storedElevations);
             }
         });
 
@@ -1141,7 +1152,8 @@ ROUTES_TEMPLATE = """
                     <div class="relative route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 overflow-hidden ${route.polyline ? 'cursor-pointer hover:border-orange-500 transition expand-map-el' : ''}"
                          ${route.polyline ? `data-polyline="${esc(route.polyline)}"` : ''}
                          ${route.elevation_gain !== null && route.elevation_gain !== undefined ? `data-elevation="${route.elevation_gain}"` : ''}
-                         ${route.surfaces_compact ? `data-surfaces="${esc(route.surfaces_compact)}"` : ''}>
+                         ${route.surfaces_compact ? `data-surfaces="${esc(route.surfaces_compact)}"` : ''}
+                         ${route.elevations ? `data-elevations="${esc(route.elevations)}"` : ''}>
                         ${route.polyline ? `
                         <div class="absolute bottom-2 right-2 z-[400] bg-gray-900/80 text-orange-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-600 shadow">
                             Click to expand
@@ -1610,7 +1622,7 @@ def routes():
             route_key, id, name, description, type, distance_km, elevation_gain,
             polyline, city, state, country, private, created_at, updated_at,
             source, type_label, external_url, surface_class, unpaved_pct,
-            surfaces_json{distance_select}
+            surfaces_json, elevations_json{distance_select}
         FROM `{ROUTES_TABLE}`
         WHERE {where_sql}
         ORDER BY {order_sql}
@@ -1638,6 +1650,9 @@ def routes():
         )
         row_dict["surface_label"] = SURFACE_CLASS_LABELS.get(row.surface_class)
         row_dict["surfaces_compact"] = compact_surfaces(row.surfaces_json)
+        # Precomputed elevation sample; stays a raw JSON string so the card
+        # can hand it to the profile chart without a round trip.
+        row_dict["elevations"] = row.elevations_json or None
         row_dict["is_gravel"] = (
             (row.unpaved_pct is not None and row.unpaved_pct >= 30)
             or row.surface_class in ("mixed", "mostly_unpaved")

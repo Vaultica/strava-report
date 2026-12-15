@@ -24,6 +24,7 @@ import pandas_gbq as gbq
 import polyline
 import requests
 
+from elevation import sample_native
 from geocoding import reverse_geocode
 from strava_auth import PROJECT_ID, get_secret
 from surface_enrichment import haversine_m, surface_class_from_pct
@@ -92,6 +93,7 @@ MY_COLS = [
     'source',
     'surfaces_json',
     'way_types_json',
+    'elevations_json',
 ]
 
 TABLE_SCHEMA = [
@@ -117,6 +119,7 @@ TABLE_SCHEMA = [
     {'name': 'source', 'type': 'STRING'},
     {'name': 'surfaces_json', 'type': 'STRING'},
     {'name': 'way_types_json', 'type': 'STRING'},
+    {'name': 'elevations_json', 'type': 'STRING'},
 ]
 
 
@@ -247,6 +250,23 @@ def tour_coordinates(detail):
   return points
 
 
+def tour_altitudes(detail):
+  """Per-point native altitude aligned with tour_coordinates(), or None."""
+  items = (
+      detail.get('_embedded', {}).get('coordinates', {}).get('items')
+      or detail.get('coordinates', {}).get('items')
+      or []
+  )
+  # Same item filter as tour_coordinates() so the arrays stay index-aligned.
+  alts = [
+      item.get('alt') for item in items
+      if isinstance(item, dict) and item.get('lat') is not None and item.get('lng') is not None
+  ]
+  if not alts or any(alt is None for alt in alts):
+    return None
+  return alts
+
+
 def segment_length_m(points, frm, to):
   """Haversine length of the coordinate chain covering indexes [frm, to).
 
@@ -375,6 +395,7 @@ def transform_tours(details, selected_columns):
         'source': 'komoot',
         'surfaces_json': json.dumps(surfaces) if surfaces else None,
         'way_types_json': json.dumps(way_types) if way_types else None,
+        'elevations_json': sample_native(tour_altitudes(detail) or []),
     }
     data.append([row[col] for col in selected_columns])
 
