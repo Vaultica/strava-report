@@ -613,7 +613,7 @@ ANALYTICS_TEMPLATE = """
         <!-- Weekly Calendar -->
         <div class="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow mb-6">
             <h2 class="text-xl font-semibold mb-4 text-gray-200">Weekly Activity Calendar</h2>
-            <div class="max-h-96 overflow-y-auto">
+            <div>
                 <table class="mx-auto">
                     <thead>
                         <tr>
@@ -1725,7 +1725,10 @@ def analytics():
         ORDER BY day ASC
     """
     daily_km = {str(r.day): r.total_dist for r in client.query(heatmap_query, job_config=bigquery.QueryJobConfig(query_parameters=heatmap_params))}
-    heatmap_weeks = build_heatmap_weeks(daily_km, heatmap_start.date(), now.date())
+    # Show only the most recent 12 weeks: oldest-first rows inside the card
+    # opened on empty early-year weeks, hiding the active recent ones below
+    # the scroll fold.
+    heatmap_weeks = build_heatmap_weeks(daily_km, heatmap_start.date(), now.date())[-12:]
 
     year_distance = 0
     year_query = f"""
