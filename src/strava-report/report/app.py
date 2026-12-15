@@ -1651,7 +1651,7 @@ def analytics():
 
     now = datetime.utcnow()
     chart_mode = "weekly" if selected_date_range in ["this_month", "last_7", "last_30"] else "monthly"
-    date_trunc_unit = chart_mode.upper()
+    date_trunc_unit = {"weekly": "WEEK", "monthly": "MONTH"}[chart_mode]
 
     range_start = None
     if selected_date_range == "this_month":
