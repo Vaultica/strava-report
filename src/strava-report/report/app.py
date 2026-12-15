@@ -139,6 +139,20 @@ SURFACE_CLASS_LABELS = {
 
 ANALYTICS_TARGET_KM = 12000
 
+COMMUTE_NAME_SQL = (
+    "LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' "
+    "AND LOWER(name) NOT LIKE '%to work%'"
+)
+# Heuristic for unnamed commutes: ~20 km (+-2) Ride on a weekday started in
+# peak hours (06:00-09:59 or 16:00-19:59 local). The reporting table has no
+# recorder-device column, so "recorded with the phone" can't be matched.
+COMMUTE_HEURISTIC_SQL = (
+    "NOT (type = 'Ride' AND distance_km BETWEEN 18 AND 22 "
+    "AND EXTRACT(DAYOFWEEK FROM start_date) BETWEEN 2 AND 6 "
+    "AND (EXTRACT(HOUR FROM start_date) BETWEEN 6 AND 9 "
+    "OR EXTRACT(HOUR FROM start_date) BETWEEN 16 AND 19))"
+)
+
 
 def build_heatmap_weeks(daily_km, start_day, end_day):
     """Week rows (Monday-first) covering start_day..end_day for the calendar view.
@@ -235,7 +249,7 @@ HTML_TEMPLATE = """
         </header>
 
         <!-- Filters Form -->
-        <form method="GET" action="/" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+        <form method="GET" action="/" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-4 items-end">
             <div>
                 <label class="block text-xs font-medium text-gray-400 mb-1">Bike</label>
                 <select name="bike" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
@@ -258,6 +272,7 @@ HTML_TEMPLATE = """
                 <label class="block text-xs font-medium text-gray-400 mb-1">Date Range</label>
                 <select name="date_range" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
                     <option value="this_month" {% if selected_date_range == 'this_month' %}selected{% endif %}>This Month</option>
+                    <option value="last_7" {% if selected_date_range == 'last_7' %}selected{% endif %}>Last 7 Days</option>
                     <option value="last_30" {% if selected_date_range == 'last_30' %}selected{% endif %}>Last 30 Days</option>
                     <option value="this_year" {% if selected_date_range == 'this_year' %}selected{% endif %}>This Year</option>
                     <option value="all" {% if selected_date_range == 'all' %}selected{% endif %}>All Time</option>
@@ -269,12 +284,12 @@ HTML_TEMPLATE = """
                        oninput="document.getElementById('distVal').innerText=this.value"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
-            <div class="flex items-center gap-2 pb-1">
+            <div class="flex items-center gap-2">
                 <input type="checkbox" name="exclude_commutes" id="exclude_commutes" {% if exclude_commutes %}checked{% endif %}
                        class="w-4 h-4 accent-orange-500 bg-gray-900 border-gray-700 rounded cursor-pointer">
                 <label for="exclude_commutes" class="text-xs font-medium text-gray-300 cursor-pointer">Exclude Commutes</label>
             </div>
-            <div class="sm:col-span-2 lg:col-span-5 flex gap-2">
+            <div>
                 <button type="submit" class="w-full bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">Apply Filter</button>
             </div>
         </form>
@@ -563,6 +578,7 @@ ANALYTICS_TEMPLATE = """
                 <label class="block text-xs font-medium text-gray-400 mb-1">Date Range</label>
                 <select name="date_range" onchange="this.form.submit()" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
                     <option value="this_month" {% if selected_date_range == 'this_month' %}selected{% endif %}>This Month</option>
+                    <option value="last_7" {% if selected_date_range == 'last_7' %}selected{% endif %}>Last 7 Days</option>
                     <option value="last_30" {% if selected_date_range == 'last_30' %}selected{% endif %}>Last 30 Days</option>
                     <option value="this_year" {% if selected_date_range == 'this_year' %}selected{% endif %}>This Year</option>
                     <option value="all" {% if selected_date_range == 'all' %}selected{% endif %}>All Time</option>
@@ -1542,11 +1558,15 @@ def index():
         where_clauses.append("distance_km >= @min_dist")
         query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
     if exclude_commutes:
-        where_clauses.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
+        where_clauses.append(f"({COMMUTE_NAME_SQL} AND {COMMUTE_HEURISTIC_SQL})")
 
     now = datetime.utcnow()
     if selected_date_range == "this_month":
         start_date_val = datetime(now.year, now.month, 1).strftime("%Y-%m-%d")
+        where_clauses.append("start_date >= @start_date")
+        query_params.append(bigquery.ScalarQueryParameter("start_date", "STRING", start_date_val))
+    elif selected_date_range == "last_7":
+        start_date_val = (now - timedelta(days=7)).strftime("%Y-%m-%d")
         where_clauses.append("start_date >= @start_date")
         query_params.append(bigquery.ScalarQueryParameter("start_date", "STRING", start_date_val))
     elif selected_date_range == "last_30":
@@ -1630,12 +1650,14 @@ def analytics():
     exclude_commutes = request.args.get("exclude_commutes") == "on"
 
     now = datetime.utcnow()
-    chart_mode = "weekly" if selected_date_range in ["this_month", "last_30"] else "monthly"
+    chart_mode = "weekly" if selected_date_range in ["this_month", "last_7", "last_30"] else "monthly"
     date_trunc_unit = chart_mode.upper()
 
     range_start = None
     if selected_date_range == "this_month":
         range_start = datetime(now.year, now.month, 1)
+    elif selected_date_range == "last_7":
+        range_start = now - timedelta(days=7)
     elif selected_date_range == "last_30":
         range_start = now - timedelta(days=30)
     elif selected_date_range == "this_year":
@@ -1647,7 +1669,7 @@ def analytics():
         filter_where.append("type = @type")
         filter_params.append(bigquery.ScalarQueryParameter("type", "STRING", selected_type))
     if exclude_commutes:
-        filter_where.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
+        filter_where.append(f"({COMMUTE_NAME_SQL} AND {COMMUTE_HEURISTIC_SQL})")
 
     chart_where = list(filter_where)
     chart_params = list(filter_params)
