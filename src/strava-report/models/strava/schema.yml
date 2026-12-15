@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: activities_features
+    description: >
+      Serving table for the dashboard Activities page: one row per activity,
+      cleaned and enriched from the new_activities landing table (bike name via
+      strava_gear, map polyline, photos JSON, derived km/h speeds). Incremental
+      dbt model (insert_overwrite) partitioned by start_date; written only by dbt.
+
+  - name: routes_features
+    description: >
+      Serving table for the Routes page: unified Strava, RideWithGPS and Komoot
+      routes with distance, elevation, geometry (route_geog), surface class and
+      unpaved share. Incremental dbt model (merge on route_key); written only by dbt.
+
+  - name: all_activities_features
+    description: >
+      DEAD: dbt view defined with enabled=False, so it is never built. If a stale
+      view of this name exists it holds the old full-history activity projection,
+      superseded by activities_features. Kept only as a reference; safe to delete
+      the model file and drop the view.
+
+  - name: routes_surface
+    description: >
+      TEMPORARY: OSM-based surface enrichment for routes, built only when running
+      dbt with --vars {enable_osm_surface: true}. Disabled by default because
+      bigquery-public-data.geo_openstreetmap lives in the US multi-region while
+      these datasets are in europe-west2, and its snapshot is frozen (Nov 2021).
+      If it exists it is stale; prefer the source-provided surface data in
+      routes_features.
