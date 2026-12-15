@@ -137,6 +137,46 @@ SURFACE_CLASS_LABELS = {
     "mostly_unpaved": "Mostly unpaved",
 }
 
+ANALYTICS_TARGET_KM = 12000
+
+COMMUTE_NAME_SQL = (
+    "LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' "
+    "AND LOWER(name) NOT LIKE '%to work%'"
+)
+# Heuristic for unnamed commutes: ~20 km (+-2) Ride on a weekday started in
+# peak hours (06:00-09:59 or 16:00-19:59 local). The reporting table has no
+# recorder-device column, so "recorded with the phone" can't be matched.
+COMMUTE_HEURISTIC_SQL = (
+    "NOT (type = 'Ride' AND distance_km BETWEEN 18 AND 22 "
+    "AND EXTRACT(DAYOFWEEK FROM start_date) BETWEEN 2 AND 6 "
+    "AND (EXTRACT(HOUR FROM start_date) BETWEEN 6 AND 9 "
+    "OR EXTRACT(HOUR FROM start_date) BETWEEN 16 AND 19))"
+)
+
+
+def build_heatmap_weeks(daily_km, start_day, end_day):
+    """Week rows (Monday-first) covering start_day..end_day for the calendar view.
+
+    Each day becomes {date, km, size, title}: active days get a dot sized by
+    distance (6-18 px over 0-60 km), rest days a small faint dot.
+    """
+    weeks = []
+    day = start_day - timedelta(days=start_day.weekday())
+    while day <= end_day:
+        week = []
+        for _ in range(7):
+            km = daily_km.get(day.isoformat(), 0) or 0
+            size = round(6 + min(km, 60) * 0.2, 1) if km > 0 else 4
+            week.append({
+                "date": day.isoformat(),
+                "km": round(km, 1),
+                "size": size,
+                "title": f"{day.strftime('%a %d %b')}: {km:.1f} km" if km > 0 else day.strftime('%a %d %b'),
+            })
+            day += timedelta(days=1)
+        weeks.append(week)
+    return weeks
+
 
 def compact_surfaces(surfaces_json):
     """Compact Komoot per-segment surfaces for the client payload.
@@ -201,26 +241,15 @@ HTML_TEMPLATE = """
                 <h1 class="text-2xl font-bold tracking-tight text-orange-500">Stravia</h1>
                 <nav class="flex gap-2">
                     <a href="/" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Dashboard</a>
+                    <a href="/analytics" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Analytics</a>
                     <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Routes</a>
                 </nav>
             </div>
             <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2 rounded-lg border border-gray-700 transition">Reset Filters</a>
         </header>
 
-        <!-- Metrics Tile -->
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-            <div class="bg-gray-800 p-5 rounded-xl border border-gray-700 shadow">
-                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Total Kilometers</p>
-                <p class="text-3xl font-extrabold mt-1 text-white">{{ "%.1f"|format(total_distance) }} km</p>
-            </div>
-            <div class="bg-gray-800 p-5 rounded-xl border border-gray-700 shadow">
-                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Activities Count</p>
-                <p class="text-3xl font-extrabold mt-1 text-white">{{ total_activities }}</p>
-            </div>
-        </div>
-
         <!-- Filters Form -->
-        <form method="GET" action="/" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+        <form method="GET" action="/" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-4 items-end">
             <div>
                 <label class="block text-xs font-medium text-gray-400 mb-1">Bike</label>
                 <select name="bike" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
@@ -243,6 +272,7 @@ HTML_TEMPLATE = """
                 <label class="block text-xs font-medium text-gray-400 mb-1">Date Range</label>
                 <select name="date_range" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
                     <option value="this_month" {% if selected_date_range == 'this_month' %}selected{% endif %}>This Month</option>
+                    <option value="last_7" {% if selected_date_range == 'last_7' %}selected{% endif %}>Last 7 Days</option>
                     <option value="last_30" {% if selected_date_range == 'last_30' %}selected{% endif %}>Last 30 Days</option>
                     <option value="this_year" {% if selected_date_range == 'this_year' %}selected{% endif %}>This Year</option>
                     <option value="all" {% if selected_date_range == 'all' %}selected{% endif %}>All Time</option>
@@ -254,29 +284,24 @@ HTML_TEMPLATE = """
                        oninput="document.getElementById('distVal').innerText=this.value"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
-            <div class="flex items-center gap-2 pb-1">
+            <div class="flex items-center gap-2">
                 <input type="checkbox" name="exclude_commutes" id="exclude_commutes" {% if exclude_commutes %}checked{% endif %}
                        class="w-4 h-4 accent-orange-500 bg-gray-900 border-gray-700 rounded cursor-pointer">
                 <label for="exclude_commutes" class="text-xs font-medium text-gray-300 cursor-pointer">Exclude Commutes</label>
             </div>
-            <div class="sm:col-span-2 lg:col-span-5 flex gap-2">
+            <div>
                 <button type="submit" class="w-full bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">Apply Filter</button>
             </div>
         </form>
 
-        <!-- Distance Chart Section -->
-        <div class="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow mb-6">
-            <h2 class="text-xl font-semibold mb-4 text-gray-200">Distance Chart ({{ chart_mode | capitalize }})</h2>
-            <div class="relative h-72">
-                <canvas id="stravaChart"></canvas>
-            </div>
-        </div>
-
         <!-- Activity List Container -->
         <div class="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden shadow mb-6">
-            <!-- Header Toolbar (Search Box) -->
+            <!-- Header Toolbar (Totals + Search Box) -->
             <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-900/40">
-                <h3 class="font-semibold text-gray-200">Activities</h3>
+                <div class="flex items-center gap-3">
+                    <h3 class="font-semibold text-gray-200">Activities</h3>
+                    <span class="text-sm text-gray-400">{{ total_activities }} activities · {{ "%.1f"|format(total_distance) }} km</span>
+                </div>
                 <div class="w-72">
                     <input type="text" id="tableSearch" placeholder="Search ride name..."
                            class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-orange-500"
@@ -412,27 +437,6 @@ HTML_TEMPLATE = """
     </div>
 
     <script>
-        const chartData = {{ chart_data | tojson }};
-        const ctx = document.getElementById('stravaChart').getContext('2d');
-        new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: chartData.labels,
-                datasets: chartData.datasets
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: { display: chartData.datasets.length > 1, labels: { color: '#9ca3af' } }
-                },
-                scales: {
-                    x: { stacked: true, grid: { color: '#374151' }, ticks: { color: '#9ca3af' } },
-                    y: { stacked: true, grid: { color: '#374151' }, ticks: { color: '#9ca3af' } }
-                }
-            }
-        });
-
         function filterTable() {
             let filter = document.getElementById('tableSearch').value.toLowerCase();
             document.querySelectorAll('#activityList .activity-card').forEach(card => {
@@ -529,6 +533,137 @@ HTML_TEMPLATE = """
 </html>
 """
 
+ANALYTICS_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stravia Analytics</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23fc4c02'/%3E%3Cpath d='M16 38 L32 18 L48 38' fill='none' stroke='%23ffffff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M22 50 L32 38 L42 50' fill='none' stroke='%23ffffff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .heatmap-dot { display: inline-block; border-radius: 9999px; background: #374151; }
+        .heatmap-dot.active { background: #fc4c02; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans p-6">
+    <div class="max-w-7xl mx-auto">
+        <!-- Header -->
+        <header class="mb-6 flex justify-between items-center border-b border-gray-800 pb-4">
+            <div class="flex items-center gap-6">
+                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Stravia</h1>
+                <nav class="flex gap-2">
+                    <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Dashboard</a>
+                    <a href="/analytics" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Analytics</a>
+                    <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Routes</a>
+                </nav>
+            </div>
+            <a href="/analytics" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2 rounded-lg border border-gray-700 transition">Reset Filters</a>
+        </header>
+
+        <!-- Filters -->
+        <form method="GET" action="/analytics" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Activity Type</label>
+                <select name="type" onchange="this.form.submit()" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                    <option value="">All Types</option>
+                    {% for t in filter_options.types %}
+                    <option value="{{ t }}" {% if selected_type == t %}selected{% endif %}>{{ t }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Date Range</label>
+                <select name="date_range" onchange="this.form.submit()" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                    <option value="this_month" {% if selected_date_range == 'this_month' %}selected{% endif %}>This Month</option>
+                    <option value="last_7" {% if selected_date_range == 'last_7' %}selected{% endif %}>Last 7 Days</option>
+                    <option value="last_30" {% if selected_date_range == 'last_30' %}selected{% endif %}>Last 30 Days</option>
+                    <option value="this_year" {% if selected_date_range == 'this_year' %}selected{% endif %}>This Year</option>
+                    <option value="all" {% if selected_date_range == 'all' %}selected{% endif %}>All Time</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2 pb-2">
+                <input type="checkbox" name="exclude_commutes" id="exclude_commutes" {% if exclude_commutes %}checked{% endif %} onchange="this.form.submit()"
+                       class="w-4 h-4 accent-orange-500 bg-gray-900 border-gray-700 rounded cursor-pointer">
+                <label for="exclude_commutes" class="text-xs font-medium text-gray-300 cursor-pointer">Exclude Commutes</label>
+            </div>
+        </form>
+
+        <!-- Distance Chart -->
+        <div class="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow mb-6">
+            <h2 class="text-xl font-semibold mb-4 text-gray-200">Distance Chart ({{ chart_mode | capitalize }})</h2>
+            <div class="relative h-72">
+                <canvas id="stravaChart"></canvas>
+            </div>
+        </div>
+
+        <!-- This Year Progress -->
+        <div class="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow mb-6">
+            <div class="flex justify-between items-baseline mb-3">
+                <h2 class="text-xl font-semibold text-gray-200">This Year Progress</h2>
+                <span class="text-sm text-gray-400">{{ "%.1f"|format(year_distance) }} km of {{ year_target }} km ({{ year_pct }}%)</span>
+            </div>
+            <div class="w-full bg-gray-700 rounded-full h-4 overflow-hidden">
+                <div class="bg-orange-500 h-4 rounded-full" style="width: {{ year_pct }}%"></div>
+            </div>
+        </div>
+
+        <!-- Weekly Calendar -->
+        <div class="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow mb-6">
+            <h2 class="text-xl font-semibold mb-4 text-gray-200">Weekly Activity Calendar</h2>
+            <div class="max-h-96 overflow-y-auto">
+                <table class="mx-auto">
+                    <thead>
+                        <tr>
+                            {% for d in ['M', 'T', 'W', 'T', 'F', 'S', 'S'] %}
+                            <th class="text-xs font-medium text-gray-500 pb-2 w-10 text-center">{{ d }}</th>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for week in heatmap_weeks %}
+                        <tr>
+                            {% for day in week %}
+                            <td class="py-1 text-center" title="{{ day.title }}">
+                                <span class="heatmap-dot {% if day.km > 0 %}active{% endif %}" style="width: {{ day.size }}px; height: {{ day.size }}px;"></span>
+                            </td>
+                            {% endfor %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const chartData = {{ chart_data | tojson }};
+        const ctx = document.getElementById('stravaChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: chartData.labels,
+                datasets: chartData.datasets
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: chartData.datasets.length > 1, labels: { color: '#9ca3af' } }
+                },
+                scales: {
+                    x: { stacked: true, grid: { color: '#374151' }, ticks: { color: '#9ca3af' } },
+                    y: { stacked: true, grid: { color: '#374151' }, ticks: { color: '#9ca3af' } }
+                }
+            }
+        });
+    </script>
+</body>
+</html>
+"""
+
 ROUTES_TEMPLATE = """
 <!DOCTYPE html>
 <html lang="en">
@@ -549,6 +684,7 @@ ROUTES_TEMPLATE = """
                 <h1 class="text-2xl font-bold tracking-tight text-orange-500">Stravia</h1>
                 <nav class="flex gap-2">
                     <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Dashboard</a>
+                    <a href="/analytics" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Analytics</a>
                     <a href="/routes" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Routes</a>
                 </nav>
             </div>
@@ -1409,13 +1545,6 @@ def index():
     bikes = [r.bike for r in client.query(bikes_query)]
     types = [r.type for r in client.query(types_query)]
 
-    if selected_date_range in ["this_month", "last_30"]:
-        chart_mode = "weekly"
-        date_trunc_unit = "WEEK"
-    else:
-        chart_mode = "monthly"
-        date_trunc_unit = "MONTH"
-
     where_clauses = ["1=1"]
     query_params = []
 
@@ -1429,11 +1558,15 @@ def index():
         where_clauses.append("distance_km >= @min_dist")
         query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
     if exclude_commutes:
-        where_clauses.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
+        where_clauses.append(f"({COMMUTE_NAME_SQL} AND {COMMUTE_HEURISTIC_SQL})")
 
     now = datetime.utcnow()
     if selected_date_range == "this_month":
         start_date_val = datetime(now.year, now.month, 1).strftime("%Y-%m-%d")
+        where_clauses.append("start_date >= @start_date")
+        query_params.append(bigquery.ScalarQueryParameter("start_date", "STRING", start_date_val))
+    elif selected_date_range == "last_7":
+        start_date_val = (now - timedelta(days=7)).strftime("%Y-%m-%d")
         where_clauses.append("start_date >= @start_date")
         query_params.append(bigquery.ScalarQueryParameter("start_date", "STRING", start_date_val))
     elif selected_date_range == "last_30":
@@ -1495,17 +1628,54 @@ def index():
         row_dict["photos"] = photos
         rows.append(row_dict)
 
-    chart_where = ["1=1"]
-    chart_params = []
-    if selected_type:
-        chart_where.append("type = @type")
-        chart_params.append(bigquery.ScalarQueryParameter("type", "STRING", selected_type))
-    if selected_date_range in ["this_month", "last_30", "this_year"]:
-        chart_where.append("start_date >= @chart_start_date")
-        chart_params.append(bigquery.ScalarQueryParameter("chart_start_date", "STRING", start_date_val))
-    if exclude_commutes:
-        chart_where.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
+    return render_template_string(
+        HTML_TEMPLATE,
+        rows=rows,
+        total_distance=total_distance,
+        total_activities=total_activities,
+        filter_options={"bikes": bikes, "types": types},
+        selected_bike=selected_bike,
+        selected_type=selected_type,
+        selected_date_range=selected_date_range,
+        selected_min_dist=selected_min_dist,
+        exclude_commutes=exclude_commutes,
+        page=page,
+        total_pages=total_pages
+    )
 
+@app.route("/analytics")
+def analytics():
+    selected_type = request.args.get("type", "")
+    selected_date_range = request.args.get("date_range", "this_year")
+    exclude_commutes = request.args.get("exclude_commutes") == "on"
+
+    now = datetime.utcnow()
+    chart_mode = "weekly" if selected_date_range in ["this_month", "last_7", "last_30"] else "monthly"
+    date_trunc_unit = {"weekly": "WEEK", "monthly": "MONTH"}[chart_mode]
+
+    range_start = None
+    if selected_date_range == "this_month":
+        range_start = datetime(now.year, now.month, 1)
+    elif selected_date_range == "last_7":
+        range_start = now - timedelta(days=7)
+    elif selected_date_range == "last_30":
+        range_start = now - timedelta(days=30)
+    elif selected_date_range == "this_year":
+        range_start = datetime(now.year, 1, 1)
+
+    filter_where = ["1=1"]
+    filter_params = []
+    if selected_type:
+        filter_where.append("type = @type")
+        filter_params.append(bigquery.ScalarQueryParameter("type", "STRING", selected_type))
+    if exclude_commutes:
+        filter_where.append(f"({COMMUTE_NAME_SQL} AND {COMMUTE_HEURISTIC_SQL})")
+
+    chart_where = list(filter_where)
+    chart_params = list(filter_params)
+    if range_start:
+        chart_where.append("start_date >= @start_date")
+        chart_params.append(bigquery.ScalarQueryParameter("start_date", "STRING", range_start.strftime("%Y-%m-%d")))
     chart_where_sql = " AND ".join(chart_where)
     chart_query = f"""
         SELECT
@@ -1517,10 +1687,9 @@ def index():
         GROUP BY period, activity_type
         ORDER BY period ASC
     """
-
     chart_rows = list(client.query(chart_query, job_config=bigquery.QueryJobConfig(query_parameters=chart_params)))
-    periods_set = sorted(list({r.period for r in chart_rows}))
-    activity_types = sorted(list({r.activity_type for r in chart_rows}))
+    periods_set = sorted({r.period for r in chart_rows})
+    activity_types = sorted({r.activity_type for r in chart_rows})
 
     palette = ['#fc4c02', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899']
     datasets = []
@@ -1541,21 +1710,48 @@ def index():
         "datasets": datasets
     }
 
+    heatmap_start = range_start or (now - timedelta(weeks=12))
+    heatmap_where = list(filter_where)
+    heatmap_params = list(filter_params)
+    heatmap_where.append("start_date >= @heatmap_start")
+    heatmap_params.append(bigquery.ScalarQueryParameter("heatmap_start", "STRING", heatmap_start.strftime("%Y-%m-%d")))
+    heatmap_query = f"""
+        SELECT
+            DATE(CAST(start_date AS TIMESTAMP)) AS day,
+            SUM(distance_km) AS total_dist
+        FROM `{ACTIVITIES_TABLE}`
+        WHERE {" AND ".join(heatmap_where)}
+        GROUP BY day
+        ORDER BY day ASC
+    """
+    daily_km = {str(r.day): r.total_dist for r in client.query(heatmap_query, job_config=bigquery.QueryJobConfig(query_parameters=heatmap_params))}
+    heatmap_weeks = build_heatmap_weeks(daily_km, heatmap_start.date(), now.date())
+
+    year_distance = 0
+    year_query = f"""
+        SELECT SUM(distance_km) AS total_dist
+        FROM `{ACTIVITIES_TABLE}`
+        WHERE start_date >= @year_start
+    """
+    year_params = [bigquery.ScalarQueryParameter("year_start", "STRING", datetime(now.year, 1, 1).strftime("%Y-%m-%d"))]
+    year_result = list(client.query(year_query, job_config=bigquery.QueryJobConfig(query_parameters=year_params)))[0]
+    year_distance = year_result.total_dist or 0
+    year_pct = min(100, round(year_distance / ANALYTICS_TARGET_KM * 100, 1))
+
+    types = [r.type for r in client.query(f"SELECT DISTINCT type FROM `{ACTIVITIES_TABLE}` WHERE type IS NOT NULL ORDER BY type")]
+
     return render_template_string(
-        HTML_TEMPLATE,
-        rows=rows,
-        total_distance=total_distance,
-        total_activities=total_activities,
-        filter_options={"bikes": bikes, "types": types},
-        selected_bike=selected_bike,
+        ANALYTICS_TEMPLATE,
+        filter_options={"types": types},
         selected_type=selected_type,
         selected_date_range=selected_date_range,
-        selected_min_dist=selected_min_dist,
         exclude_commutes=exclude_commutes,
-        page=page,
-        total_pages=total_pages,
         chart_mode=chart_mode,
-        chart_data=chart_data
+        chart_data=chart_data,
+        heatmap_weeks=heatmap_weeks,
+        year_distance=year_distance,
+        year_pct=year_pct,
+        year_target=ANALYTICS_TARGET_KM
     )
 
 @app.route("/routes")
