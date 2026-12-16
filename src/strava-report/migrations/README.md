@@ -182,8 +182,9 @@ landing tables (`new_activities`, `new_routes`, `rwgps_routes`, `komoot_routes`)
 and the manually seeded `strava_gear` lookup; marks the dead (`all_activities`)
 and temporary/conditional (`routes_surface`) artifacts.
 
-The dbt models (`activities_features`, `routes_features`, `all_activities_features`,
-`routes_surface`) are intentionally not set here: their descriptions live in
+Descriptions for the two serving tables are also set here (in addition to being
+pushed by dbt's persist_docs on every build). The other dbt models
+(`all_activities_features`, `routes_surface`) are not set here: their descriptions live in
 `models/strava/schema.yml` and are pushed to BigQuery by `persist_docs`
 (configured in `dbt_project.yml`) on every build, so they survive rebuilds and
 full refreshes.

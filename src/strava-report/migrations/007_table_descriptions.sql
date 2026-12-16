@@ -48,3 +48,14 @@ ALTER TABLE `secret-compass-181513.strava.strava_gear`
 -- ALTER TABLE `secret-compass-181513.strava.routes_surface`
 --   SET OPTIONS (description =
 --     'TEMPORARY: OSM-based surface enrichment for routes, built only with dbt --vars {enable_osm_surface: true} (off by default: public OSM data is US-located while these datasets are europe-west2, and its snapshot is frozen). If it exists it is stale; prefer source-provided surface data in routes_features.');
+
+-- Serving tables. Also pushed by dbt (persist_docs in each model's config
+-- block), but set here too so a plain ALTER pass is self-sufficient; the next
+-- dbt run re-applies the same text from config.
+ALTER TABLE `secret-compass-181513.strava.activities_features`
+  SET OPTIONS (description =
+    'Serving table for the dashboard Activities page: one row per activity, cleaned and enriched from the new_activities landing table (bike name via strava_gear, map polyline, photos JSON, derived km/h speeds). Incremental dbt model (insert_overwrite) partitioned by start_date; written only by dbt.');
+
+ALTER TABLE `secret-compass-181513.strava.routes_features`
+  SET OPTIONS (description =
+    'Serving table for the Routes page: unified Strava, RideWithGPS and Komoot routes with distance, elevation, geometry (route_geog), surface class and unpaved share. Incremental dbt model (merge on route_key); written only by dbt.');
