@@ -158,7 +158,7 @@ def build_heatmap_weeks(daily, start_day, end_day, palette):
     """Week rows (Monday-first) covering start_day..end_day for the calendar view.
 
     `daily` maps date string -> {"km": total, "color": hex, "rides": [(type, km), ...]}.
-    Active days get a dot sized by distance (6-18 px over 0-200 km) coloured by
+    Active days get a dot sized by distance (6-22 px over 0-200 km) coloured by
     the day's dominant activity type (same palette as the chart legend); rest
     days a small faint dot.
     """
@@ -169,7 +169,7 @@ def build_heatmap_weeks(daily, start_day, end_day, palette):
         for _ in range(7):
             info = daily.get(day.isoformat())
             if info and info["km"] > 0:
-                size = round(6 + min(info["km"], 200) * 12.0 / 200, 1)
+                size = round(6 + min(info["km"], 200) * 16.0 / 200, 1)  # 6-22 px over 0-200 km
                 rides = ", ".join(f"{t}: {km:.1f} km" for t, km in info["rides"])
                 title = f"{day.strftime('%a %d %b')}: {info['km']:.1f} km — {rides}"
                 week.append({
@@ -632,7 +632,7 @@ ANALYTICS_TEMPLATE = """
                     <thead>
                         <tr>
                             {% for d in ['M', 'T', 'W', 'T', 'F', 'S', 'S'] %}
-                            <th class="text-xs font-medium text-gray-500 pb-2 w-10 text-center">{{ d }}</th>
+                            <th class="text-xs font-medium text-gray-500 pb-2 w-14 text-center">{{ d }}</th>
                             {% endfor %}
                         </tr>
                     </thead>
@@ -640,7 +640,7 @@ ANALYTICS_TEMPLATE = """
                         {% for week in heatmap_weeks %}
                         <tr>
                             {% for day in week %}
-                            <td class="py-1 text-center" title="{{ day.title }}">
+                            <td class="py-1.5 text-center" title="{{ day.title }}">
                                 <span class="heatmap-dot {% if day.km > 0 %}active{% endif %}" style="width: {{ day.size }}px; height: {{ day.size }}px;{% if day.color %} background-color: {{ day.color }};{% endif %}"></span>
                             </td>
                             {% endfor %}
