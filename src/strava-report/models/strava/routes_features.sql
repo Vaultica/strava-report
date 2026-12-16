@@ -1,4 +1,6 @@
-{{ config(materialized='incremental',
+{{ config(persist_docs={'relation': True},
+          persist_docs={'relation': True},
+          materialized='incremental',
           unique_key='route_key',
           incremental_strategy='merge',
           on_schema_change='append_new_columns',

@@ -1,4 +1,6 @@
-{{ config(materialized='incremental',
+{{ config(persist_docs={'relation': True},
+          persist_docs={'relation': True},
+          materialized='incremental',
           unique_key='id',
           incremental_strategy='insert_overwrite',
           partition_by=
