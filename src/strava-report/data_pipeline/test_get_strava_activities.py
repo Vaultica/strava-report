@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import unittest
+import datetime
 import json
 from unittest.mock import MagicMock, patch
 import pandas as pd
@@ -151,6 +152,80 @@ class TestStravaPipeline(unittest.TestCase):
     res = app.fetch_activity_photos("fake_token", 123)
     self.assertIsNone(res)
 
+  @patch("get_strava_activities.time.sleep")
+  @patch("requests.get")
+  def test_fetch_activity_photos_rate_limit_retries(self, mock_requests_get, mock_sleep):
+    mock_429 = MagicMock()
+    mock_429.status_code = 429
+    mock_ok = MagicMock()
+    mock_ok.status_code = 200
+    mock_ok.json.return_value = [{"urls": {"600": "https://example.com/p.jpg"}}]
+    mock_requests_get.side_effect = [mock_429, mock_ok]
+
+    res = app.fetch_activity_photos("fake_token", 123)
+    self.assertEqual(json.loads(res), ["https://example.com/p.jpg"])
+    self.assertEqual(mock_requests_get.call_count, 2)
+    mock_sleep.assert_called_once_with(60)
+
+  @patch("get_strava_activities.time.sleep")
+  @patch("requests.get")
+  def test_fetch_activity_photos_raises_on_persistent_failure(self, mock_requests_get, mock_sleep):
+    mock_resp = MagicMock()
+    mock_resp.status_code = 503
+    mock_requests_get.return_value = mock_resp
+
+    with self.assertRaises(app.PhotoFetchError):
+      app.fetch_activity_photos("fake_token", 123)
+
+  # --- Photo Fallback Tests (transient API failure keeps last known photos) ---
+  def test_transform_activities_falls_back_to_stored_photos(self):
+    raw_activities = [{"id": 555, "name": "Raid to the Archive"}]
+    with patch("get_strava_activities.fetch_activity_photos",
+               side_effect=app.PhotoFetchError("HTTP 503")), \
+         patch("get_strava_activities.fetch_stored_photos",
+               return_value={555: '["https://example.com/old.jpg"]'}) as mock_stored:
+      df = app.transform_activities(
+          raw_activities, ["id", "photos_json"], token="fake_token")
+
+    mock_stored.assert_called_once_with([555])
+    self.assertEqual(df.iloc[0]["photos_json"], '["https://example.com/old.jpg"]')
+
+  def test_transform_activities_photo_failure_without_stored_stays_null(self):
+    raw_activities = [{"id": 556, "name": "Brand New Ride"}]
+    with patch("get_strava_activities.fetch_activity_photos",
+               side_effect=app.PhotoFetchError("HTTP 429")), \
+         patch("get_strava_activities.fetch_stored_photos", return_value={}):
+      df = app.transform_activities(
+          raw_activities, ["id", "photos_json"], token="fake_token")
+
+    self.assertIsNone(df.iloc[0]["photos_json"])
+
+  def test_transform_activities_stamps_ingested_at(self):
+    stamp = datetime.datetime(2026, 12, 16, 23, 0, 0, tzinfo=datetime.timezone.utc)
+    df = app.transform_activities(
+        [{"id": 1, "name": "Ride"}], ["id", "ingested_at"], ingested_at=stamp)
+    self.assertEqual(df.iloc[0]["ingested_at"], stamp)
+
+  def test_fetch_stored_photos_queries_landing_table(self):
+    mock_client = MagicMock()
+    mock_client.query.return_value.result.return_value = [
+        {"id": 555, "photos_json": '["https://example.com/old.jpg"]'}
+    ]
+    with patch("get_strava_activities.bigquery.Client", return_value=mock_client) as mock_ctor:
+      stored = app.fetch_stored_photos([555])
+
+    self.assertEqual(stored, {555: '["https://example.com/old.jpg"]'})
+    mock_ctor.assert_called_once_with(project="secret-compass-181513")
+    sql = mock_client.query.call_args[0][0]
+    self.assertIn("IN UNNEST(@ids)", sql)
+    self.assertIn("photos_json IS NOT NULL", sql)
+    self.assertIn("secret-compass-181513.strava.new_activities", sql)
+
+  def test_fetch_stored_photos_empty_ids_skips_query(self):
+    with patch("get_strava_activities.bigquery.Client") as mock_ctor:
+      self.assertEqual(app.fetch_stored_photos([]), {})
+    mock_ctor.assert_not_called()
+
   # --- End-to-End Main Execution Flow ---
   @patch("get_strava_activities.load_to_bigquery")
   @patch("get_strava_activities.transform_activities")
@@ -166,7 +241,7 @@ class TestStravaPipeline(unittest.TestCase):
       mock_load,
   ):
     mock_parse.return_value = MagicMock(
-        num_activities=30, activity_id=None, replace=False
+        num_activities=30, activity_id=None, replace=False, page=None, per_page=50
     )
     mock_token.return_value = "fake_token"
     mock_fetch.return_value = [{"id": 100}]
@@ -178,9 +253,13 @@ class TestStravaPipeline(unittest.TestCase):
     mock_parse.assert_called_once()
     mock_token.assert_called_once()
     mock_fetch.assert_called_once_with(
-        "fake_token", num_activities=30, activity_id=None
+        "fake_token", num_activities=30, activity_id=None, page=None, per_page=50
     )
-    mock_transform.assert_called_once_with([{"id": 100}], app.MY_COLS, token="fake_token")
+    mock_transform.assert_called_once()
+    self.assertEqual(mock_transform.call_args[0][0], [{"id": 100}])
+    self.assertEqual(mock_transform.call_args[0][1], app.MY_COLS)
+    self.assertEqual(mock_transform.call_args.kwargs["token"], "fake_token")
+    self.assertIsInstance(mock_transform.call_args.kwargs["ingested_at"], datetime.datetime)
     mock_load.assert_called_once_with(mock_df, if_exists="append")
 
 

@@ -5,10 +5,12 @@ import json
 import math
 import os
 import time
+from datetime import datetime, timezone
 
 import pandas as pd
 import pandas_gbq as gbq
 import requests
+from google.cloud import bigquery
 
 from strava_auth import PROJECT_ID, get_secret, get_valid_token, save_secret_version
 
@@ -40,6 +42,7 @@ MY_COLS = [
     'start_latlng',
     'map_polyline',
     'upload_id',
+    'ingested_at',
 ]
 
 TABLE_SCHEMA = [
@@ -67,6 +70,7 @@ TABLE_SCHEMA = [
     {'name': 'start_latlng', 'type': 'STRING'},
     {'name': 'map_polyline', 'type': 'STRING'},
     {'name': 'upload_id', 'type': 'INTEGER'},
+    {'name': 'ingested_at', 'type': 'TIMESTAMP'},
 ]
 
 
@@ -168,44 +172,100 @@ def fetch_activities(token, num_activities=None, activity_id=None, page=None, pe
   return activities
 
 
+class PhotoFetchError(Exception):
+  """Photos endpoint failed after retries - distinct from 'activity has no photos'."""
+
+
 def fetch_activity_photos(token, activity_id):
-  """Fetch photo URLs for a specific activity from Strava API."""
-  if not token:
-    return None
+  """Fetch photo URLs for a specific activity from Strava API.
+
+  Returns the JSON list of URLs, or None when the activity has no photos
+  (HTTP 404 or empty response). Raises PhotoFetchError on any other failure
+  so the caller can fall back to the previously stored photos instead of
+  appending a NULL that the dbt dedup would then serve.
+  """
   headers = {'Authorization': f'Bearer {token}'}
   url = f'https://www.strava.com/api/v3/activities/{activity_id}/photos'
-  try:
-    response = requests.get(url, headers=headers, params={'size': 600})
-    if response.status_code == 200:
+  for attempt in range(3):
+    try:
+      response = requests.get(url, headers=headers, params={'size': 600})
+    except requests.RequestException as e:
+      raise PhotoFetchError(str(e)) from e
+    if response.status_code == 429:
+      print(f'Rate limit hit fetching photos for activity {activity_id} '
+            f'(attempt {attempt + 1}/3). Sleeping 60 seconds...')
+      time.sleep(60)
+      continue
+    if response.status_code == 404:
+      return None
+    if response.status_code != 200:
+      print(f'Warning: photos fetch for activity {activity_id} returned '
+            f'HTTP {response.status_code}.')
+      raise PhotoFetchError(f'HTTP {response.status_code}')
+    try:
       photos_data = response.json()
-      urls = []
-      for p in photos_data:
-        p_urls = p.get('urls') or {}
-        img_url = p_urls.get('600') or p_urls.get('100') or p.get('url')
-        if img_url:
-          urls.append(img_url)
-      return json.dumps(urls) if urls else None
-  except Exception as e:
-    print(f'Warning: failed to fetch photos for activity {activity_id}: {e}')
-  return None
+    except ValueError as e:
+      raise PhotoFetchError(f'invalid photos JSON: {e}') from e
+    urls = []
+    for p in photos_data:
+      p_urls = p.get('urls') or {}
+      img_url = p_urls.get('600') or p_urls.get('100') or p.get('url')
+      if img_url:
+        urls.append(img_url)
+    return json.dumps(urls) if urls else None
+  raise PhotoFetchError('rate limited after 3 attempts')
 
 
-def transform_activities(activities_raw, selected_columns, token=None):
+def fetch_stored_photos(activity_ids, table=DESTINATION_TABLE):
+  """Last known non-NULL photos_json per activity id from the landing table.
+
+  Mirrors the enrichment-reuse pattern in get_strava_routes.py: a transient
+  photos API failure must not overwrite photos we already captured.
+  """
+  if not activity_ids:
+    return {}
+  query = f"""
+      SELECT id, ANY_VALUE(photos_json) AS photos_json
+      FROM `{PROJECT_ID}.{table}`
+      WHERE id IN UNNEST(@ids) AND photos_json IS NOT NULL
+      GROUP BY id
+  """
+  try:
+    client = bigquery.Client(project=PROJECT_ID)
+    job_config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ArrayQueryParameter('ids', 'INT64', list(activity_ids)),
+    ])
+    return {row['id']: row['photos_json']
+            for row in client.query(query, job_config=job_config).result()}
+  except Exception as exc:  # degrade to NULL photos, never block ingest
+    print(f'Could not read stored photos from {table} ({exc}).')
+    return {}
+
+
+def transform_activities(activities_raw, selected_columns, token=None, ingested_at=None):
   """Transform raw JSON response into a cleaned DataFrame matching schema."""
   data = []
+  failed_photo_ids = []
   for activity in activities_raw:
     row = []
     activity_id = activity.get('id')
-    photo_count = activity.get('photo_count', 0)
     for col in selected_columns:
       if col == 'map_polyline':
         map_obj = activity.get('map') or {}
         val = map_obj.get('polyline') or map_obj.get('summary_polyline') or None
       elif col == 'photos_json':
         if token:
-          val = fetch_activity_photos(token, activity_id)
+          try:
+            val = fetch_activity_photos(token, activity_id)
+          except PhotoFetchError as e:
+            print(f'Warning: keeping previously stored photos for activity '
+                  f'{activity_id} ({e}).')
+            failed_photo_ids.append(activity_id)
+            val = None
         else:
           val = None
+      elif col == 'ingested_at':
+        val = ingested_at
       else:
         val = activity.get(col, None)
         if col == 'start_latlng' and isinstance(val, list):
@@ -213,7 +273,15 @@ def transform_activities(activities_raw, selected_columns, token=None):
       row.append(val)
     data.append(row)
 
-  return pd.DataFrame(data, columns=selected_columns)
+  df = pd.DataFrame(data, columns=selected_columns)
+
+  if failed_photo_ids and 'photos_json' in df.columns:
+    stored = fetch_stored_photos(failed_photo_ids)
+    if stored:
+      mask = df['id'].isin(stored.keys())
+      df.loc[mask, 'photos_json'] = df.loc[mask, 'id'].map(stored)
+
+  return df
 
 
 def load_to_bigquery(
@@ -246,7 +314,10 @@ def main():
     print('No activities returned.')
     return
 
-  df = transform_activities(raw_activities, MY_COLS, token=token)
+  df = transform_activities(
+      raw_activities, MY_COLS, token=token,
+      ingested_at=datetime.now(timezone.utc),
+  )
   if_exists = 'replace' if args.replace else 'append'
   load_to_bigquery(df, if_exists=if_exists)
 

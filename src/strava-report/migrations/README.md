@@ -167,3 +167,27 @@ Credentials: `KOMOOT_EMAIL` / `KOMOOT_PASSWORD` / `KOMOOT_USER_ID` env vars or
 the `komoot_credentials` Secret Manager secret. The pipeline uses the
 unofficial `api.komoot.de/v007` endpoint (Basic auth) and fetches **planned
 tours only**; region-locked tours (403) are skipped and logged.
+
+## 008_activity_ingested_at.sql — ingest timestamp for the activity landing table
+
+Run with `bq query --use_legacy_sql=false < migrations/008_activity_ingested_at.sql`
+or paste the steps into the BigQuery console. Idempotent.
+
+1. **QA schema change** — adds `ingested_at TIMESTAMP` to `strava_qa.new_activities`.
+2. **Prod schema change** — same ALTER on `strava.new_activities`. Only run after
+   QA testing passes, and **before** deploying the updated pipeline: the next
+   pipeline execution appends `ingested_at` with every row and fails against the
+   old table.
+
+Background: the pipeline re-fetches the last 30 activities every run into an
+append-only table, so `new_activities` holds one row per activity per nightly
+sync, all with an identical `start_date_local`. The dbt dedup in
+`activities_features` previously ordered only by `start_date_local`, making the
+winning row arbitrary — one nightly photos-fetch failure (e.g. a silent 429)
+produced a NULL-photos duplicate that could wipe photos from the report. With
+`ingested_at`, the newest ingest deterministically wins, and
+`get_strava_activities.py` reuses the last known `photos_json` when the Strava
+photos endpoint fails, so transient failures no longer produce NULL rows at all.
+
+No dbt rebuild is required; rows without the column simply sort last during the
+transition.
