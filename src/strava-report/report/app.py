@@ -154,25 +154,41 @@ COMMUTE_HEURISTIC_SQL = (
 )
 
 
-def build_heatmap_weeks(daily_km, start_day, end_day):
+def build_heatmap_weeks(daily, start_day, end_day, palette):
     """Week rows (Monday-first) covering start_day..end_day for the calendar view.
 
-    Each day becomes {date, km, size, title}: active days get a dot sized by
-    distance (6-18 px over 0-60 km), rest days a small faint dot.
+    `daily` maps date string -> {"km": total, "color": hex, "rides": [(type, km), ...]}.
+    Active days get a dot sized by distance (8-26 px over 0-200 km) coloured by
+    the day's dominant activity type (same palette as the chart legend); rest
+    days a small faint dot.
     """
     weeks = []
     day = start_day - timedelta(days=start_day.weekday())
     while day <= end_day:
         week = []
         for _ in range(7):
-            km = daily_km.get(day.isoformat(), 0) or 0
-            size = round(6 + min(km, 60) * 0.2, 1) if km > 0 else 4
-            week.append({
-                "date": day.isoformat(),
-                "km": round(km, 1),
-                "size": size,
-                "title": f"{day.strftime('%a %d %b')}: {km:.1f} km" if km > 0 else day.strftime('%a %d %b'),
-            })
+            info = daily.get(day.isoformat())
+            if info and info["km"] > 0:
+                size = round(8 + min(info["km"], 200) * 18.0 / 200, 1)  # 8-26 px over 0-200 km
+                rides = ", ".join(f"{t}: {km:.1f} km" for t, km in info["rides"])
+                title = f"{day.strftime('%a %d %b')}: {info['km']:.1f} km — {rides}"
+                week.append({
+                    "date": day.isoformat(),
+                    "km": round(info["km"], 1),
+                    "size": size,
+                    "color": info["color"],
+                    "title": title,
+                    "week_label": day.strftime('%d %b') if len(week) == 0 else "",
+                })
+            else:
+                week.append({
+                    "date": day.isoformat(),
+                    "km": 0,
+                    "size": 5,
+                    "color": "",
+                    "title": day.strftime('%a %d %b'),
+                    "week_label": day.strftime('%d %b') if len(week) == 0 else "",
+                })
             day += timedelta(days=1)
         weeks.append(week)
     return weeks
@@ -617,17 +633,19 @@ ANALYTICS_TEMPLATE = """
                 <table class="mx-auto">
                     <thead>
                         <tr>
+                            <th class="text-xs font-medium text-gray-500 pb-2 pr-3 text-right">{{ '' }}</th>
                             {% for d in ['M', 'T', 'W', 'T', 'F', 'S', 'S'] %}
-                            <th class="text-xs font-medium text-gray-500 pb-2 w-10 text-center">{{ d }}</th>
+                            <th class="text-xs font-medium text-gray-500 pb-2 w-14 text-center">{{ d }}</th>
                             {% endfor %}
                         </tr>
                     </thead>
                     <tbody>
                         {% for week in heatmap_weeks %}
                         <tr>
+                            <td class="py-1.5 pr-3 text-right text-xs text-gray-500 whitespace-nowrap">{{ week[0].week_label if week else '' }}</td>
                             {% for day in week %}
-                            <td class="py-1 text-center" title="{{ day.title }}">
-                                <span class="heatmap-dot {% if day.km > 0 %}active{% endif %}" style="width: {{ day.size }}px; height: {{ day.size }}px;"></span>
+                            <td class="py-1.5 text-center" title="{{ day.title }}">
+                                <span class="heatmap-dot {% if day.km > 0 %}active{% endif %}" style="width: {{ day.size }}px; height: {{ day.size }}px;{% if day.color %} background-color: {{ day.color }};{% endif %}"></span>
                             </td>
                             {% endfor %}
                         </tr>
@@ -1718,14 +1736,24 @@ def analytics():
     heatmap_query = f"""
         SELECT
             DATE(CAST(start_date AS TIMESTAMP)) AS day,
+            COALESCE(type, 'Unknown') AS type,
             SUM(distance_km) AS total_dist
         FROM `{ACTIVITIES_TABLE}`
         WHERE {" AND ".join(heatmap_where)}
-        GROUP BY day
+        GROUP BY day, type
         ORDER BY day ASC
     """
-    daily_km = {str(r.day): r.total_dist for r in client.query(heatmap_query, job_config=bigquery.QueryJobConfig(query_parameters=heatmap_params))}
-    heatmap_weeks = build_heatmap_weeks(daily_km, heatmap_start.date(), now.date())
+    type_color = {t: palette[i % len(palette)] for i, t in enumerate(activity_types)}
+    daily = {}
+    for r in client.query(heatmap_query, job_config=bigquery.QueryJobConfig(query_parameters=heatmap_params)):
+        d = daily.setdefault(str(r.day), {"km": 0, "rides": [], "color": ""})
+        d["km"] += r.total_dist
+        d["rides"].append((r.type, r.total_dist))
+    for d in daily.values():
+        d["rides"].sort(key=lambda x: -x[1])
+        d["color"] = type_color.get(d["rides"][0][0], palette[0])
+        d["km"] = round(d["km"], 1)
+    heatmap_weeks = build_heatmap_weeks(daily, heatmap_start.date(), now.date(), palette)
 
     year_distance = 0
     year_query = f"""
