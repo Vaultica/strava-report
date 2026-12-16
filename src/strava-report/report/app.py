@@ -642,7 +642,7 @@ ANALYTICS_TEMPLATE = """
                     <tbody>
                         {% for week in heatmap_weeks %}
                         <tr>
-                            <td class="py-1.5 pr-3 text-right text-xs text-gray-500 whitespace-nowrap">{{ day.week_label }}</td>
+                            <td class="py-1.5 pr-3 text-right text-xs text-gray-500 whitespace-nowrap">{{ week[0].week_label if week else '' }}</td>
                             {% for day in week %}
                             <td class="py-1.5 text-center" title="{{ day.title }}">
                                 <span class="heatmap-dot {% if day.km > 0 %}active{% endif %}" style="width: {{ day.size }}px; height: {{ day.size }}px;{% if day.color %} background-color: {{ day.color }};{% endif %}"></span>
