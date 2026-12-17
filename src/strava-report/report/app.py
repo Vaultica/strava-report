@@ -143,17 +143,28 @@ COMMUTE_NAME_SQL = (
     "LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' "
     "AND LOWER(name) NOT LIKE '%to work%'"
 )
-# Heuristic for unnamed commutes: ~20 km (+-2) Ride on a weekday started in
-# peak hours (06:00-09:59 or 16:00-19:59 local). The reporting table has no
-# recorder-device column, so "recorded with the phone" can't be matched.
+# Heuristic for unnamed commutes: Ride < 25 km on a weekday started in peak
+# hours (06:00-10:59 or 16:00-20:59 UTC) that starts or ends within 5 km of
+# home (Beckenham) or work (central London). No coords -> keep.
+_COMMUTE_HOME = (51.4098, -0.0254)   # Beckenham
+_COMMUTE_WORK = (51.5293, -0.0929)   # central London
+
+
+def _commute_anchor_sql(lat, lng):
+  return ("(ST_DISTANCE(ST_GEOGPOINT(start_lng, start_lat), ST_GEOGPOINT({lng}, {lat})) <= 5000 "
+          "OR ST_DISTANCE(ST_GEOGPOINT(end_lng, end_lat), ST_GEOGPOINT({lng}, {lat})) <= 5000)"
+          ).format(lat=lat, lng=lng)
+
+
+_COMMUTE_ANCHORS_SQL = " OR ".join(
+    _commute_anchor_sql(lat, lng) for lat, lng in (_COMMUTE_HOME, _COMMUTE_WORK)
+)
 COMMUTE_HEURISTIC_SQL = (
     "NOT (type = 'Ride' AND distance_km < 25 "
     "AND EXTRACT(DAYOFWEEK FROM start_date) BETWEEN 2 AND 6 "
-    "AND (EXTRACT(HOUR FROM start_date) BETWEEN 6 AND 9 "
-    "OR EXTRACT(HOUR FROM start_date) BETWEEN 16 AND 19) "
-    # starts or ends within 5 km of Beckenham (51.4098, -0.0254); no coords -> keep
-    "AND COALESCE(ST_DISTANCE(ST_GEOGPOINT(start_lng, start_lat), ST_GEOGPOINT(-0.0254, 51.4098)) <= 5000 "
-    "OR ST_DISTANCE(ST_GEOGPOINT(end_lng, end_lat), ST_GEOGPOINT(-0.0254, 51.4098)) <= 5000, FALSE))"
+    "AND (EXTRACT(HOUR FROM start_date) BETWEEN 6 AND 10 "
+    "OR EXTRACT(HOUR FROM start_date) BETWEEN 16 AND 20) "
+    f"AND COALESCE({_COMMUTE_ANCHORS_SQL}, FALSE))"
 )
 
 
