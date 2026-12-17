@@ -47,6 +47,11 @@ with raw_source as (
 
     start_date_local,
     map_polyline,
+    -- start/end coordinates stored as 'lat, lng' strings by the fetcher
+    safe_cast(split(trim(start_latlng), ',')[offset(0)] as float64) as start_lat,
+    safe_cast(split(trim(start_latlng), ',')[offset(1)] as float64) as start_lng,
+    safe_cast(split(trim(end_latlng), ',')[offset(0)] as float64) as end_lat,
+    safe_cast(split(trim(end_latlng), ',')[offset(1)] as float64) as end_lng,
     round(total_elevation_gain, 0) as total_elevation_gain,
     type,
     gear_id,
