@@ -56,7 +56,8 @@ with raw_source as (
     photos_json,
     kudos_count,
     athlete_count,
-    description
+    description,
+    ingested_at
   from {{ source('strava', 'new_activities') }} activities
 
   -- Updated filter constraint
