@@ -147,10 +147,13 @@ COMMUTE_NAME_SQL = (
 # peak hours (06:00-09:59 or 16:00-19:59 local). The reporting table has no
 # recorder-device column, so "recorded with the phone" can't be matched.
 COMMUTE_HEURISTIC_SQL = (
-    "NOT (type = 'Ride' AND distance_km BETWEEN 18 AND 22 "
+    "NOT (type = 'Ride' AND distance_km < 25 "
     "AND EXTRACT(DAYOFWEEK FROM start_date) BETWEEN 2 AND 6 "
     "AND (EXTRACT(HOUR FROM start_date) BETWEEN 6 AND 9 "
-    "OR EXTRACT(HOUR FROM start_date) BETWEEN 16 AND 19))"
+    "OR EXTRACT(HOUR FROM start_date) BETWEEN 16 AND 19) "
+    # starts or ends within 5 km of Beckenham (51.4098, -0.0254); no coords -> keep
+    "AND COALESCE(ST_DISTANCE(ST_GEOGPOINT(start_lng, start_lat), ST_GEOGPOINT(-0.0254, 51.4098)) <= 5000 "
+    "OR ST_DISTANCE(ST_GEOGPOINT(end_lng, end_lat), ST_GEOGPOINT(-0.0254, 51.4098)) <= 5000, FALSE))"
 )
 
 

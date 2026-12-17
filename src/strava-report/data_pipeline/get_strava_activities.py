@@ -40,6 +40,7 @@ MY_COLS = [
     'location_country',
     'timezone',
     'start_latlng',
+    'end_latlng',
     'map_polyline',
     'upload_id',
     'ingested_at',
@@ -68,6 +69,7 @@ TABLE_SCHEMA = [
     {'name': 'location_country', 'type': 'STRING'},
     {'name': 'timezone', 'type': 'STRING'},
     {'name': 'start_latlng', 'type': 'STRING'},
+    {'name': 'end_latlng', 'type': 'STRING'},
     {'name': 'map_polyline', 'type': 'STRING'},
     {'name': 'upload_id', 'type': 'INTEGER'},
     {'name': 'ingested_at', 'type': 'TIMESTAMP'},
@@ -268,7 +270,7 @@ def transform_activities(activities_raw, selected_columns, token=None, ingested_
         val = ingested_at
       else:
         val = activity.get(col, None)
-        if col == 'start_latlng' and isinstance(val, list):
+        if col in ('start_latlng', 'end_latlng') and isinstance(val, list):
           val = ', '.join(map(str, val)) if val else None
       row.append(val)
     data.append(row)

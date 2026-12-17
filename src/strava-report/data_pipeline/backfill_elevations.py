@@ -20,9 +20,9 @@ from google.cloud import bigquery
 from elevation import sampled_indexes
 from strava_auth import PROJECT_ID, get_valid_token
 
-OPEN_METEO = 'https://api.open-meteo.com/v1/elevation'
-OPEN_METEO_PAUSE_S = 1.1
-BATCH_SIZE = 100  # Open-Meteo accepts up to 100 coordinates per call
+ELEVATION_API = 'https://api.opentopodata.org/v1/eudem25m'  # Open-Meteo free tier 429s us; EU-DEM 25m, keyless
+OPEN_METEO_PAUSE_S = 1.1  # Open Topo Data free tier: max 1 call/sec, 1000 calls/day
+BATCH_SIZE = 100  # both providers accept up to 100 coordinates per call
 TABLES = ['new_routes', 'rwgps_routes', 'komoot_routes']
 
 
@@ -104,27 +104,25 @@ def strava_elevations(coords_json, token, route_id):
 
 
 def open_meteo_elevations(coords):
-  """Paced Open-Meteo lookup for the sampled coordinates, in 100-coord batches."""
+  """Paced Open Topo Data lookup for the sampled coordinates, in 100-coord batches."""
   elevations = []
   for i in range(0, len(coords), BATCH_SIZE):
     chunk = coords[i:i + BATCH_SIZE]
     params = {
-        'latitude': ','.join(f'{lat:.5f}' for lat, _ in chunk),
-        'longitude': ','.join(f'{lng:.5f}' for _, lng in chunk),
+        'locations': '|'.join(f'{lat:.5f},{lng:.5f}' for lat, lng in chunk),
     }
     response = None
-    for attempt in range(5):
-      response = requests.get(OPEN_METEO, params=params, timeout=30)
-      if response.status_code != 429:
+    for attempt in range(6):
+      response = requests.get(ELEVATION_API, params=params, timeout=30)
+      if response.status_code not in (429, 503):
         break
-      wait = 60 * (attempt + 1)
-      print(f'  Open-Meteo rate limited; waiting {wait}s', flush=True)
+      wait = min(10 * (attempt + 1), 60)
+      print(f'  Open Topo Data {response.status_code}; waiting {wait}s', flush=True)
       time.sleep(wait)
     response.raise_for_status()
-    elevations.extend(response.json().get('elevation') or [])
-    if i + BATCH_SIZE < len(coords):
-      time.sleep(OPEN_METEO_PAUSE_S)
-  return json.dumps([round(float(e), 1) for e in elevations]) if elevations else None
+    elevations.extend(r.get('elevation') for r in response.json().get('results') or [])
+    time.sleep(OPEN_METEO_PAUSE_S)
+  return json.dumps([round(float(e), 1) for e in elevations if e is not None]) if elevations else None
 
 
 def update_row(client, ds, table, route_id, elevations_json):
