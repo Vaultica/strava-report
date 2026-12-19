@@ -37,5 +37,5 @@ if [ "$MODE" = all ] || [ "$MODE" = routes ]; then
   gcloud run jobs deploy "$ROUTES_JOB" --project "$PROJECT" --region "$REGION" --source "$SRC" \
     --args routes \
     --service-account "strava-runner-sa@$PROJECT.iam.gserviceaccount.com" \
-    --cpu 1 --memory 1Gi --max-retries 3 --task-timeout 3600
+    --cpu 1 --memory 2Gi --max-retries 3 --task-timeout 3600
 fi
