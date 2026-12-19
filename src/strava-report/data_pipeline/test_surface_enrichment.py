@@ -462,32 +462,28 @@ class TestEnrichRouteSurface(unittest.TestCase):
     # Cells with no ways are cached as empty so they are not re-queried.
     self.assertEqual(app._CELL_WAYS_CACHE[miss], [])
 
-  def test_cache_cell_ways_evicts_oldest_beyond_cap(self):
-    old = [app._cell_id(lat, 0) for lat in range(app.MAX_CACHED_CELLS)]
-    new = [app._cell_id(lat, 1) for lat in range(2)]
-    wkt = 'LINESTRING(0.0 51.0, 0.1 51.1)'
+  def test_fetch_ways_evicts_oldest_beyond_cap_but_keeps_current_bbox(self):
+    way = [('asphalt', [(51.0, 0.0), (51.1, 0.1)])]
 
-    def make_client(requested):
-      requested_set = set(requested)
-      client = MagicMock()
-      result = MagicMock()
-      result.result.return_value = [
-          SimpleNamespace(cell=c, surface='asphalt', wkt=wkt)
-          for c in old + new if c in requested_set
-      ]
-      client.query.return_value = result
-      return client
+    def fake_cache(missing):
+      for c in missing:
+        app._CELL_WAYS_CACHE[c] = list(way)
 
-    # First call caches the old cells; second call must evict them.
-    app._cache_cell_ways(old, client=make_client(old))
-    self.assertEqual(len(app._CELL_WAYS_CACHE), len(old))
+    cell_a = app._cell_id(51, 0)
+    cell_b = app._cell_id(51, 1)
+    cell_c = app._cell_id(52, 1)
 
-    app._cache_cell_ways(new, client=make_client(new))
-
-    self.assertLessEqual(len(app._CELL_WAYS_CACHE), max(app.MAX_CACHED_CELLS, len(new)))
-    # The latest request's cells survive eviction.
-    for c in new:
-      self.assertIn(c, app._CELL_WAYS_CACHE)
+    with patch('surface_enrichment._cache_cell_ways', side_effect=fake_cache):
+      app._fetch_ways((51.1, 0.1, 51.2, 1.2))    # caches A, B
+      self.assertEqual(set(app._CELL_WAYS_CACHE), {cell_a, cell_b})
+      app._fetch_ways((51.1, 1.1, 52.2, 1.2))    # needs B, fetches C
+      # A was evicted; B and C (this bbox's cells) survive.
+      self.assertEqual(set(app._CELL_WAYS_CACHE), {cell_b, cell_c})
+      # Third call over the same bbox must not re-query: both cells cached.
+      with patch('surface_enrichment._cache_cell_ways') as mock_cache:
+        app._fetch_ways((51.1, 1.1, 52.2, 1.2))
+        mock_cache.assert_not_called()
+    self.assertEqual(app._CELL_WAYS_CACHE[cell_b], way)
 
 
 if __name__ == '__main__':

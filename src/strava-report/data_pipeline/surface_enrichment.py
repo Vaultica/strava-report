@@ -187,11 +187,6 @@ def _cache_cell_ways(cells, client=None):
     if geometry:
       _CELL_WAYS_CACHE[row.cell].append((row.surface, geometry))
 
-  # Evict oldest (insertion order); the current request's cells were inserted
-  # last, so they always survive.
-  while len(_CELL_WAYS_CACHE) > max(MAX_CACHED_CELLS, len(cells)):
-    _CELL_WAYS_CACHE.pop(next(iter(_CELL_WAYS_CACHE)))
-
 
 def _fetch_ways(bbox):
   """Return parsed ways [(surface, [(lat, lng), ...]), ...] for a bbox.
@@ -208,6 +203,9 @@ def _fetch_ways(bbox):
     ways = []
     for cell in cells:
       ways.extend(_CELL_WAYS_CACHE[cell])
+    # Evict after the extend so cells needed by this bbox always survive.
+    while len(_CELL_WAYS_CACHE) > max(MAX_CACHED_CELLS, len(cells)):
+      _CELL_WAYS_CACHE.pop(next(iter(_CELL_WAYS_CACHE)))
     return ways
   except Exception as e:
     print(f'BigQuery OSM surface lookup failed ({str(e)[:80]}); falling back to Overpass')
