@@ -9,8 +9,9 @@ PROJECT=secret-compass-181513
 REGION=europe-west2
 SERVICE=strava-report
 JOB=strava-pipeline-job
+ROUTES_JOB=strava-routes-job
 MODE="${1:-all}"
-case "$MODE" in service|job|all) ;; *) echo "Unknown mode: $MODE" >&2; exit 2 ;; esac
+case "$MODE" in service|job|routes|all) ;; *) echo "Unknown mode: $MODE" >&2; exit 2 ;; esac
 
 TMP=$(mktemp -d)
 trap 'git -C "$REPO" worktree remove --force "$TMP"' EXIT
@@ -29,4 +30,12 @@ if [ "$MODE" = all ] || [ "$MODE" = job ]; then
     --args activities \
     --service-account "strava-runner-sa@$PROJECT.iam.gserviceaccount.com" \
     --cpu 1 --memory 1Gi --max-retries 1 --task-timeout 3600
+fi
+
+if [ "$MODE" = all ] || [ "$MODE" = routes ]; then
+  echo "=== Deploying job $ROUTES_JOB ==="
+  gcloud run jobs deploy "$ROUTES_JOB" --project "$PROJECT" --region "$REGION" --source "$SRC" \
+    --args routes \
+    --service-account "strava-runner-sa@$PROJECT.iam.gserviceaccount.com" \
+    --cpu 1 --memory 1Gi --max-retries 3 --task-timeout 3600
 fi
