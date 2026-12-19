@@ -152,8 +152,7 @@ def fetch_existing_enrichment(table=DESTINATION_TABLE):
   routes on every run.
   """
   query = f"""
-      SELECT id, updated_at, surface, unpaved_pct, city, state, country,
-             elevations_json
+      SELECT id, updated_at, surface, unpaved_pct, city, state, country
       FROM `{PROJECT_ID}.{table}`
       WHERE surface IS NOT NULL
   """
@@ -210,10 +209,12 @@ def transform_routes(routes_raw, selected_columns, token, known_enrichment=None,
     updated_at = pd.to_datetime(route.get('updated_at'), utc=True, errors='coerce')
     prior = known_enrichment.get(route.get('id'))
     if prior and prior['updated_at'] == updated_at:
-      city, state, country = prior['city'], prior['state'], prior['country']
-      surface, unpaved_pct = prior['surface'], prior['unpaved_pct']
-      elevations_json = prior.get('elevations_json')
+      # Unchanged route: skip entirely. The tables are append-only and dbt
+      # keeps the latest fetched_at row per id, so the stored row already
+      # carries its surface/geocode/elevations. Not rewriting it keeps this
+      # script's memory flat instead of growing with the route table.
       reused += 1
+      continue
     else:
       city, state, country = reverse_geocode(start_lat, start_lng)
       surface, unpaved_pct = None, None

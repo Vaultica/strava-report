@@ -229,11 +229,16 @@ def fetch_existing_routes(table=DESTINATION_TABLE, project_id=PROJECT_ID):
 
   Lets unchanged routes skip the RWGPS API entirely, and lets stored-NULL
   routes be re-enriched from their stored coordinates instead of re-fetching
-  the polyline. Degrades to {} so a BigQuery hiccup never blocks ingest.
+  the polyline. coords_json is only returned for unenriched rows (the only
+  consumers), keeping the read's memory bounded as the table grows.
+  Degrades to {} so a BigQuery hiccup never blocks ingest.
   """
   try:
     existing = gbq.read_gbq(
-        f'SELECT id, updated_at, coords_json, surface, unpaved_pct FROM {table}',
+        f"""SELECT id, updated_at, surface, unpaved_pct,
+                   IF(surface IS NULL AND unpaved_pct IS NULL, coords_json, NULL)
+                       AS coords_json
+            FROM {table}""",
         project_id=project_id,
     )
     return {str(row['id']): row.to_dict() for _, row in existing.iterrows()}
