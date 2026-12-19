@@ -40,6 +40,12 @@ OSM_SURFACE_TABLE = os.environ.get('OSM_SURFACE_TABLE', 'strava_osm.osm_surface_
 # Parsed ways per 1-degree cell; lives for one process run (one ingest).
 _CELL_WAYS_CACHE = {}
 
+# A dense urban cell (e.g. Greater London) parses to ~300MB of Python tuples,
+# so an unbounded cache OOMs the container after a handful of enriched routes.
+# LRU cap keeps memory flat; routes sharing an area still share cells, and
+# evicted cells just cost one extra BigQuery query when revisited.
+MAX_CACHED_CELLS = 2
+
 MATCH_TOLERANCE_M = 25
 MAX_SAMPLE_POINTS = 200
 MIN_ATTRIBUTED_SHARE = 0.4
@@ -180,6 +186,11 @@ def _cache_cell_ways(cells, client=None):
     geometry = _parse_wkt_linestring(row.wkt)
     if geometry:
       _CELL_WAYS_CACHE[row.cell].append((row.surface, geometry))
+
+  # Evict oldest (insertion order); the current request's cells were inserted
+  # last, so they always survive.
+  while len(_CELL_WAYS_CACHE) > max(MAX_CACHED_CELLS, len(cells)):
+    _CELL_WAYS_CACHE.pop(next(iter(_CELL_WAYS_CACHE)))
 
 
 def _fetch_ways(bbox):
