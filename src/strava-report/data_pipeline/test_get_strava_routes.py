@@ -252,15 +252,11 @@ class TestEnrichmentReuse(unittest.TestCase):
       }
   }
 
-  def test_unchanged_route_reuses_stored_enrichment(self):
+  def test_unchanged_route_is_skipped_entirely(self):
+    # Unchanged routes are not rewritten: the stored BQ row stays the latest.
     df = app.transform_routes([self.RAW_ROUTE], app.MY_COLS, TEST_TOKEN, self.KNOWN)
 
-    row = df.iloc[0]
-    self.assertEqual(row["surface"], "mostly_paved")
-    self.assertEqual(row["unpaved_pct"], 12.0)
-    self.assertEqual(row["city"], "Cached City")
-    self.assertEqual(row["state"], "Cached State")
-    self.assertEqual(row["country"], "Cached Country")
+    self.assertEqual(len(df), 0)
 
   def test_edited_route_is_reenriched(self):
     edited = dict(self.RAW_ROUTE, updated_at="2020-01-01T00:00:00Z")
@@ -291,10 +287,12 @@ class TestEnrichmentReuse(unittest.TestCase):
     routes = [dict(self.RAW_ROUTE, id=i) for i in (1263727, 1, 2, 3)]
     df = app.transform_routes(routes, app.MY_COLS, TEST_TOKEN, self.KNOWN, max_enrich=2)
 
-    self.assertEqual(df.iloc[0]["surface"], "mostly_paved")
+    # 1263727 is reused and skipped, so only the 3 unknowns are in the frame;
+    # the cap of 2 was consumed by ids 1 and 2, id 3 is deferred.
+    self.assertEqual(df.iloc[0]["surface"], "mostly_unpaved")
     self.assertEqual(df.iloc[1]["surface"], "mostly_unpaved")
-    self.assertEqual(df.iloc[2]["surface"], "mostly_unpaved")
-    self.assertTrue(pd.isna(df.iloc[3]["surface"]))
+    self.assertTrue(pd.isna(df.iloc[2]["surface"]))
+    self.assertTrue(pd.isna(df.iloc[2]["unpaved_pct"]))
 
   def test_max_enrich_none_is_unlimited(self):
     routes = [dict(self.RAW_ROUTE, id=i) for i in (1, 2, 3)]
