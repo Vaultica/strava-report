@@ -462,6 +462,33 @@ class TestEnrichRouteSurface(unittest.TestCase):
     # Cells with no ways are cached as empty so they are not re-queried.
     self.assertEqual(app._CELL_WAYS_CACHE[miss], [])
 
+  def test_cache_cell_ways_evicts_oldest_beyond_cap(self):
+    old = [app._cell_id(lat, 0) for lat in range(app.MAX_CACHED_CELLS)]
+    new = [app._cell_id(lat, 1) for lat in range(2)]
+    wkt = 'LINESTRING(0.0 51.0, 0.1 51.1)'
+
+    def make_client(requested):
+      requested_set = set(requested)
+      client = MagicMock()
+      result = MagicMock()
+      result.result.return_value = [
+          SimpleNamespace(cell=c, surface='asphalt', wkt=wkt)
+          for c in old + new if c in requested_set
+      ]
+      client.query.return_value = result
+      return client
+
+    # First call caches the old cells; second call must evict them.
+    app._cache_cell_ways(old, client=make_client(old))
+    self.assertEqual(len(app._CELL_WAYS_CACHE), len(old))
+
+    app._cache_cell_ways(new, client=make_client(new))
+
+    self.assertLessEqual(len(app._CELL_WAYS_CACHE), max(app.MAX_CACHED_CELLS, len(new)))
+    # The latest request's cells survive eviction.
+    for c in new:
+      self.assertIn(c, app._CELL_WAYS_CACHE)
+
 
 if __name__ == '__main__':
   unittest.main()
