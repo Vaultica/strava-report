@@ -115,8 +115,9 @@ class TestEnrichRouteSurface(unittest.TestCase):
     self.assertEqual(app.enrich_route_surface([]), (None, None))
     self.assertEqual(app.enrich_route_surface([(51.0, 0.0)]), (None, None))
 
+  @patch('surface_enrichment._cache_cell_ways', side_effect=RuntimeError('no BQ'))
   @patch('surface_enrichment._query_overpass')
-  def test_gravel_route(self, mock_query):
+  def test_gravel_route(self, mock_query, mock_cache):
     # 2 km east-west line, matched against a gravel way along the same line.
     points = [(51.0, 0.0), (51.0, 0.018)]
     mock_query.return_value = [
@@ -133,8 +134,9 @@ class TestEnrichRouteSurface(unittest.TestCase):
     self.assertEqual(surface_class, 'mostly_unpaved')
     self.assertEqual(unpaved_pct, 100.0)
 
+  @patch('surface_enrichment._cache_cell_ways', side_effect=RuntimeError('no BQ'))
   @patch('surface_enrichment._query_overpass')
-  def test_paved_route(self, mock_query):
+  def test_paved_route(self, mock_query, mock_cache):
     points = [(51.0, 0.0), (51.0, 0.018)]
     mock_query.return_value = [
         {
@@ -150,8 +152,9 @@ class TestEnrichRouteSurface(unittest.TestCase):
     self.assertEqual(surface_class, 'paved')
     self.assertEqual(unpaved_pct, 0.0)
 
+  @patch('surface_enrichment._cache_cell_ways', side_effect=RuntimeError('no BQ'))
   @patch('surface_enrichment._query_overpass')
-  def test_sparse_osm_coverage_degrades(self, mock_query):
+  def test_sparse_osm_coverage_degrades(self, mock_query, mock_cache):
     # Way exists but is far from the route -> nothing attributable.
     points = [(51.0, 0.0), (51.0, 0.018)]
     mock_query.return_value = [
@@ -166,15 +169,17 @@ class TestEnrichRouteSurface(unittest.TestCase):
     ]
     self.assertEqual(app.enrich_route_surface(points), (None, None))
 
+  @patch('surface_enrichment._cache_cell_ways', side_effect=RuntimeError('no BQ'))
   @patch('surface_enrichment._query_overpass')
-  def test_no_ways_degrades(self, mock_query):
+  def test_no_ways_degrades(self, mock_query, mock_cache):
     mock_query.return_value = []
     self.assertEqual(
         app.enrich_route_surface([(51.0, 0.0), (51.0, 0.018)]), (None, None)
     )
 
+  @patch('surface_enrichment._cache_cell_ways', side_effect=RuntimeError('no BQ'))
   @patch('surface_enrichment._query_overpass')
-  def test_request_failure_degrades(self, mock_query):
+  def test_request_failure_degrades(self, mock_query, mock_cache):
     mock_query.side_effect = requests.RequestException('boom')
     self.assertEqual(
         app.enrich_route_surface([(51.0, 0.0), (51.0, 0.018)]), (None, None)
@@ -372,13 +377,45 @@ class TestEnrichRouteSurface(unittest.TestCase):
     self.assertEqual(mock_requests_get.call_count, 1)
     self.assertEqual(elements, [])
 
+  def test_cell_id_matches_extract_formula(self):
+    # (floor(lng)+180)*1000 + (floor(lat)+90), matching extract_osm_surface.py.
+    self.assertEqual(app._cell_id(51.14, -0.47), 179141)
+    self.assertEqual(app._cell_id(-33.9, 151.2), (151 + 180) * 1000 + (-34 + 90))
+
+  def test_cell_bbox(self):
+    cell = app._cell_id(51.14, -0.47)
+    self.assertEqual(app._cell_bbox(cell), (51, -1, 52, 0))
+
+  def test_adjacent_cell_offsets_interior_point(self):
+    # Point well inside a cell: no adjacent cells within tolerance.
+    self.assertEqual(app._adjacent_cell_offsets(51.5, -0.5), [])
+
+  def test_adjacent_cell_offsets_near_north_border(self):
+    # Point ~10m from the north border (lat=52.0).
+    offsets = app._adjacent_cell_offsets(51.9999, -0.5)
+    self.assertIn((1, 0), offsets)
+    self.assertNotIn((-1, 0), offsets)
+
+  def test_adjacent_cell_offsets_near_corner(self):
+    # Point near the NE corner: N, E, and NE diagonals.
+    offsets = app._adjacent_cell_offsets(51.9999, -0.0001)
+    self.assertIn((1, 0), offsets)
+    self.assertIn((0, 1), offsets)
+    self.assertIn((1, 1), offsets)
+
+  def test_adjacent_cell_id(self):
+    cell = app._cell_id(51.14, -0.47)  # cell (51, -1)
+    self.assertEqual(app._adjacent_cell_id(cell, 1, 0), app._cell_id(52.5, -0.5))
+    self.assertEqual(app._adjacent_cell_id(cell, 0, 1), app._cell_id(51.5, 0.5))
+    self.assertEqual(app._adjacent_cell_id(cell, -1, -1), app._cell_id(50.5, -1.5))
+
   @patch('surface_enrichment._query_overpass')
   @patch('surface_enrichment._cache_cell_ways')
-  def test_fetch_ways_uses_cached_cells_without_query(
-      self, mock_cache, mock_overpass):
-    app._CELL_WAYS_CACHE[app._cell_id(51, -1)] = [('gravel', [(51.1, -0.4)])]
+  def test_load_cell_ways_uses_cache(self, mock_cache, mock_overpass):
+    cell = app._cell_id(51, -1)
+    app._CELL_WAYS_CACHE[cell] = [('gravel', [(51.1, -0.4)])]
 
-    ways = app._fetch_ways((51.1, -0.5, 51.2, -0.4))
+    ways = app._load_cell_ways(cell)
 
     self.assertEqual(ways, [('gravel', [(51.1, -0.4)])])
     mock_cache.assert_not_called()
@@ -386,29 +423,26 @@ class TestEnrichRouteSurface(unittest.TestCase):
 
   @patch('surface_enrichment._query_overpass')
   @patch('surface_enrichment._cache_cell_ways')
-  def test_fetch_ways_queries_only_missing_cells(
-      self, mock_cache, mock_overpass):
-    cached_cell = app._cell_id(51, -1)
-    missing_cell = app._cell_id(52, -1)
-    app._CELL_WAYS_CACHE[cached_cell] = [('paved', [(51.5, -0.5)])]
+  def test_load_cell_ways_queries_and_caches(self, mock_cache, mock_overpass):
+    cell = app._cell_id(51, -1)
 
     def fake_cache(cells, client=None):
-      for cell in cells:
-        app._CELL_WAYS_CACHE[cell] = [('gravel', [(52.5, -0.5)])]
+      for c in cells:
+        app._CELL_WAYS_CACHE[c] = [('gravel', [(51.5, -0.5)])]
 
     mock_cache.side_effect = fake_cache
 
-    ways = app._fetch_ways((51.9, -0.5, 52.1, -0.4))
+    ways = app._load_cell_ways(cell)
 
-    mock_cache.assert_called_once_with([missing_cell])
-    self.assertIn(('paved', [(51.5, -0.5)]), ways)
-    self.assertIn(('gravel', [(52.5, -0.5)]), ways)
+    mock_cache.assert_called_once_with([cell])
+    self.assertEqual(ways, [('gravel', [(51.5, -0.5)])])
+    self.assertIn(cell, app._CELL_WAYS_CACHE)
     mock_overpass.assert_not_called()
 
   @patch('surface_enrichment._query_overpass')
   @patch('surface_enrichment._cache_cell_ways')
-  def test_fetch_ways_falls_back_to_overpass_on_bq_error(
-      self, mock_cache, mock_overpass):
+  def test_load_cell_ways_falls_back_to_overpass(self, mock_cache, mock_overpass):
+    cell = app._cell_id(51, -1)
     mock_cache.side_effect = RuntimeError('table not found')
     mock_overpass.return_value = [{
         'type': 'way',
@@ -416,24 +450,51 @@ class TestEnrichRouteSurface(unittest.TestCase):
         'geometry': [{'lat': 51.1, 'lon': -0.4}, {'lat': 51.2, 'lon': -0.3}],
     }]
 
-    ways = app._fetch_ways((51.1, -0.5, 51.2, -0.4))
+    ways = app._load_cell_ways(cell)
 
-    self.assertEqual(
-        ways, [('gravel', [(51.1, -0.4), (51.2, -0.3)])])
-    mock_overpass.assert_called_once_with((51.1, -0.5, 51.2, -0.4))
+    self.assertEqual(ways, [('gravel', [(51.1, -0.4), (51.2, -0.3)])])
+    mock_overpass.assert_called_once_with((51, -1, 52, 0))
+    # Overpass result is NOT cached.
+    self.assertNotIn(cell, app._CELL_WAYS_CACHE)
 
-  def test_cell_id_matches_extract_formula(self):
-    # (floor(lng)+180)*1000 + (floor(lat)+90), matching extract_osm_surface.py.
-    self.assertEqual(app._cell_id(51.14, -0.47), 179141)
-    self.assertEqual(app._cell_id(-33.9, 151.2), (151 + 180) * 1000 + (-34 + 90))
+  @patch('surface_enrichment._query_overpass')
+  @patch('surface_enrichment._cache_cell_ways')
+  def test_load_cell_ways_evicts_beyond_cap(self, mock_cache, mock_overpass):
+    cell_a = app._cell_id(51, 0)
+    cell_b = app._cell_id(51, 1)
+    cell_c = app._cell_id(52, 1)
 
-  def test_bbox_cells_covers_bbox(self):
-    # Small bbox entirely inside one degree cell.
-    self.assertEqual(app._bbox_cells((51.1, -0.5, 51.2, -0.4)),
-                     [app._cell_id(51, -1)])
-    # Bbox spanning a cell boundary picks up both cells.
-    cells = app._bbox_cells((51.9, -0.5, 52.1, -0.4))
-    self.assertEqual(cells, [app._cell_id(51, -1), app._cell_id(52, -1)])
+    def fake_cache(cells, client=None):
+      for c in cells:
+        app._CELL_WAYS_CACHE[c] = [('asphalt', [(51.0, 0.0)])]
+
+    mock_cache.side_effect = fake_cache
+
+    app._load_cell_ways(cell_a)
+    app._load_cell_ways(cell_b)
+    self.assertEqual(set(app._CELL_WAYS_CACHE), {cell_a, cell_b})
+
+    app._load_cell_ways(cell_c)
+    # cell_a evicted; cap of 2 maintained.
+    self.assertEqual(set(app._CELL_WAYS_CACHE), {cell_b, cell_c})
+    mock_overpass.assert_not_called()
+
+  @patch('surface_enrichment._query_overpass')
+  @patch('surface_enrichment._cache_cell_ways')
+  def test_load_cell_ways_transient_does_not_cache(self, mock_cache, mock_overpass):
+    cell = app._cell_id(51, -1)
+
+    def fake_cache(cells, client=None):
+      for c in cells:
+        app._CELL_WAYS_CACHE[c] = [('gravel', [(51.5, -0.5)])]
+
+    mock_cache.side_effect = fake_cache
+
+    ways = app._load_cell_ways_transient(cell)
+
+    self.assertEqual(ways, [('gravel', [(51.5, -0.5)])])
+    self.assertNotIn(cell, app._CELL_WAYS_CACHE)
+    mock_overpass.assert_not_called()
 
   def test_parse_wkt_linestring(self):
     wkt = 'LINESTRING(-0.47 51.14, -0.46 51.15)'
@@ -462,28 +523,76 @@ class TestEnrichRouteSurface(unittest.TestCase):
     # Cells with no ways are cached as empty so they are not re-queried.
     self.assertEqual(app._CELL_WAYS_CACHE[miss], [])
 
-  def test_fetch_ways_evicts_oldest_beyond_cap_but_keeps_current_bbox(self):
-    way = [('asphalt', [(51.0, 0.0), (51.1, 0.1)])]
+  @patch('surface_enrichment._query_overpass')
+  @patch('surface_enrichment._cache_cell_ways')
+  def test_enrich_multi_cell_route(self, mock_cache, mock_overpass):
+    # Route spans two 1-degree cells (lat 51 and 52). Each cell has its own
+    # way; points in each cell must match only that cell's ways.
+    cell_a = app._cell_id(51, 0)  # lat 51, lng 0
+    cell_b = app._cell_id(52, 0)  # lat 52, lng 0
 
-    def fake_cache(missing):
-      for c in missing:
-        app._CELL_WAYS_CACHE[c] = list(way)
+    def fake_cache(cells, client=None):
+      for c in cells:
+        if c == cell_a:
+          app._CELL_WAYS_CACHE[c] = [('asphalt', [(51.5, 0.5), (51.5, 0.6)])]
+        elif c == cell_b:
+          app._CELL_WAYS_CACHE[c] = [('gravel', [(52.5, 0.5), (52.5, 0.6)])]
+        else:
+          app._CELL_WAYS_CACHE[c] = []
 
+    mock_cache.side_effect = fake_cache
+
+    # Points in cell A (paved) and cell B (unpaved).
+    points = [(51.5, 0.5), (51.5, 0.6), (52.5, 0.5), (52.5, 0.6)]
+    surface_class, unpaved_pct = app.enrich_route_surface(points)
+
+    # 2 paved + 2 unpaved = 50% unpaved -> 'mixed'
+    self.assertEqual(surface_class, 'mixed')
+    self.assertEqual(unpaved_pct, 50.0)
+
+  @patch('surface_enrichment._query_overpass')
+  @patch('surface_enrichment._cache_cell_ways')
+  def test_enrich_border_point_matches_across_cell(self, mock_cache, mock_overpass):
+    # Point near the north border of cell (51, 0); the matching way is in
+    # the adjacent cell (52, 0).
     cell_a = app._cell_id(51, 0)
-    cell_b = app._cell_id(51, 1)
-    cell_c = app._cell_id(52, 1)
+    cell_b = app._cell_id(52, 0)
 
-    with patch('surface_enrichment._cache_cell_ways', side_effect=fake_cache):
-      app._fetch_ways((51.1, 0.1, 51.2, 1.2))    # caches A, B
-      self.assertEqual(set(app._CELL_WAYS_CACHE), {cell_a, cell_b})
-      app._fetch_ways((51.1, 1.1, 52.2, 1.2))    # needs B, fetches C
-      # A was evicted; B and C (this bbox's cells) survive.
-      self.assertEqual(set(app._CELL_WAYS_CACHE), {cell_b, cell_c})
-      # Third call over the same bbox must not re-query: both cells cached.
-      with patch('surface_enrichment._cache_cell_ways') as mock_cache:
-        app._fetch_ways((51.1, 1.1, 52.2, 1.2))
-        mock_cache.assert_not_called()
-    self.assertEqual(app._CELL_WAYS_CACHE[cell_b], way)
+    def fake_cache(cells, client=None):
+      for c in cells:
+        if c == cell_a:
+          app._CELL_WAYS_CACHE[c] = []  # no ways in this cell
+        elif c == cell_b:
+          app._CELL_WAYS_CACHE[c] = [('gravel', [(52.0001, 0.5), (52.0001, 0.6)])]
+        else:
+          app._CELL_WAYS_CACHE[c] = []
+
+    mock_cache.side_effect = fake_cache
+
+    # Point at lat=51.9999 (within 25m of the lat=52 border), lng=0.5.
+    points = [(51.9999, 0.5), (51.9999, 0.6)]
+    surface_class, unpaved_pct = app.enrich_route_surface(points)
+
+    # Both points match the gravel way in the adjacent cell.
+    self.assertEqual(surface_class, 'mostly_unpaved')
+    self.assertEqual(unpaved_pct, 100.0)
+
+  @patch('surface_enrichment._query_overpass')
+  @patch('surface_enrichment._cache_cell_ways')
+  def test_enrich_cache_never_exceeds_cap(self, mock_cache, mock_overpass):
+    # Route spans 4 cells; cache must never exceed MAX_CACHED_CELLS.
+    cells = [app._cell_id(51 + i, 0) for i in range(4)]
+
+    def fake_cache(cells_arg, client=None):
+      for c in cells_arg:
+        app._CELL_WAYS_CACHE[c] = [('asphalt', [(c % 1000 - 90 + 0.5, 0.5)])]
+
+    mock_cache.side_effect = fake_cache
+
+    points = [(51.5 + i, 0.5) for i in range(4)]
+    app.enrich_route_surface(points)
+
+    self.assertLessEqual(len(app._CELL_WAYS_CACHE), app.MAX_CACHED_CELLS)
 
 
 if __name__ == '__main__':

@@ -143,16 +143,6 @@ def _cell_id(lat, lng):
   return (int(math.floor(lng)) + 180) * 1000 + int(math.floor(lat)) + 90
 
 
-def _bbox_cells(bbox):
-  """Cell ids covering a (s, w, n, e) bbox."""
-  south, west, north, east = bbox
-  return sorted({
-      _cell_id(lat, lng)
-      for lat in range(math.floor(south), math.floor(north) + 1)
-      for lng in range(math.floor(west), math.floor(east) + 1)
-  })
-
-
 def _parse_wkt_linestring(wkt):
   """Return [(lat, lng), ...] vertices from a WKT LINESTRING."""
   match = re.search(r'LINESTRING\s*\(([^)]*)\)', wkt or '')
@@ -188,28 +178,88 @@ def _cache_cell_ways(cells, client=None):
       _CELL_WAYS_CACHE[row.cell].append((row.surface, geometry))
 
 
-def _fetch_ways(bbox):
-  """Return parsed ways [(surface, [(lat, lng), ...]), ...] for a bbox.
+def _cell_bbox(cell):
+  """Return the (s, w, n, e) bbox of a 1-degree cell id."""
+  lng = cell // 1000 - 180
+  lat = cell % 1000 - 90
+  return (lat, lng, lat + 1, lng + 1)
 
-  BigQuery extract is primary, cached per 1-degree cell for the process run
-  so routes sharing an area query each cell once; Overpass mirrors are the
-  fallback.
+
+def _adjacent_cell_offsets(lat, lng, tolerance_m=MATCH_TOLERANCE_M):
+  """Return (dlat, dlng) offsets of cells across a border within tolerance.
+
+  A point within MATCH_TOLERANCE_M of a cell border can match ways in the
+  adjacent cell; returns the offsets of those adjacent cells (including
+  diagonals at corners).
   """
+  base_lat = math.floor(lat)
+  base_lng = math.floor(lng)
+  lat_frac = lat - base_lat
+  lng_frac = lng - base_lng
+  m_per_deg_lat = 111320.0
+  m_per_deg_lng = 111320.0 * math.cos(math.radians(lat))
+
+  near_s = lat_frac * m_per_deg_lat < tolerance_m
+  near_n = (1 - lat_frac) * m_per_deg_lat < tolerance_m
+  near_w = lng_frac * m_per_deg_lng < tolerance_m
+  near_e = (1 - lng_frac) * m_per_deg_lng < tolerance_m
+
+  offsets = []
+  if near_s:
+    offsets.append((-1, 0))
+  if near_n:
+    offsets.append((1, 0))
+  if near_w:
+    offsets.append((0, -1))
+  if near_e:
+    offsets.append((0, 1))
+  if near_s and near_w:
+    offsets.append((-1, -1))
+  if near_s and near_e:
+    offsets.append((-1, 1))
+  if near_n and near_w:
+    offsets.append((1, -1))
+  if near_n and near_e:
+    offsets.append((1, 1))
+  return offsets
+
+
+def _adjacent_cell_id(cell, dlat, dlng):
+  """Return the cell id offset by (dlat, dlng) from the given cell."""
+  lng = cell // 1000 - 180 + dlng
+  lat = cell % 1000 - 90 + dlat
+  return (lng + 180) * 1000 + lat + 90
+
+
+def _load_cell_ways(cell):
+  """Load ways for a single 1-degree cell (cached, LRU-capped).
+
+  BigQuery extract is primary; on failure falls back to Overpass for
+  this cell's bbox only (result not cached).
+  """
+  if cell not in _CELL_WAYS_CACHE:
+    try:
+      _cache_cell_ways([cell])
+    except Exception as e:
+      print(f'BigQuery OSM surface lookup failed for cell {cell} ({str(e)[:80]}); falling back to Overpass')
+      return _parse_ways(_query_overpass(_cell_bbox(cell)))
+  # Refresh LRU position, then evict oldest beyond cap.
+  _CELL_WAYS_CACHE[cell] = _CELL_WAYS_CACHE.pop(cell)
+  while len(_CELL_WAYS_CACHE) > MAX_CACHED_CELLS:
+    _CELL_WAYS_CACHE.pop(next(iter(_CELL_WAYS_CACHE)))
+  return _CELL_WAYS_CACHE[cell]
+
+
+def _load_cell_ways_transient(cell):
+  """Load ways for a cell without caching (for border-adjacent cells)."""
+  if cell in _CELL_WAYS_CACHE:
+    return _CELL_WAYS_CACHE[cell]
   try:
-    cells = _bbox_cells(bbox)
-    missing = [c for c in cells if c not in _CELL_WAYS_CACHE]
-    if missing:
-      _cache_cell_ways(missing)
-    ways = []
-    for cell in cells:
-      ways.extend(_CELL_WAYS_CACHE[cell])
-    # Evict after the extend so cells needed by this bbox always survive.
-    while len(_CELL_WAYS_CACHE) > max(MAX_CACHED_CELLS, len(cells)):
-      _CELL_WAYS_CACHE.pop(next(iter(_CELL_WAYS_CACHE)))
-    return ways
+    _cache_cell_ways([cell])
+    return _CELL_WAYS_CACHE.pop(cell)
   except Exception as e:
-    print(f'BigQuery OSM surface lookup failed ({str(e)[:80]}); falling back to Overpass')
-    return _parse_ways(_query_overpass(bbox))
+    print(f'BigQuery OSM surface lookup failed for cell {cell} ({str(e)[:80]}); falling back to Overpass')
+    return _parse_ways(_query_overpass(_cell_bbox(cell)))
 
 
 def _query_overpass(bbox, timeout=OVERPASS_TIMEOUT_S):
@@ -340,20 +390,41 @@ def enrich_route_surface(points):
     return None, None
   try:
     sample = _downsample(points)
-    ways = _fetch_ways(_bbox(sample))
-    if not ways:
-      return None, None
 
-    grid = _build_vertex_grid(ways)
+    # Group sample points by their 1-degree cell; match each cell's points
+    # against that cell's ways only, keeping memory flat regardless of how
+    # many cells a long route crosses.
+    points_by_cell = {}
+    for lat, lng in sample:
+      cell = _cell_id(lat, lng)
+      points_by_cell.setdefault(cell, []).append((lat, lng))
+
     attributed = 0
     unpaved = 0
-    for lat, lng in sample:
-      way_idx = _nearest_way_index(lat, lng, grid, MATCH_TOLERANCE_M)
-      if way_idx is None:
-        continue
-      attributed += 1
-      if surface_kind(ways[way_idx][0]) == 'unpaved':
-        unpaved += 1
+
+    for cell, cell_points in points_by_cell.items():
+      ways = _load_cell_ways(cell)
+      grid = _build_vertex_grid(ways)
+
+      for lat, lng in cell_points:
+        adj_offsets = _adjacent_cell_offsets(lat, lng)
+        if adj_offsets:
+          # Border point: a way within tolerance may live across the
+          # border, so also match against transiently-loaded adjacent cells.
+          all_ways = list(ways)
+          for dlat, dlng in adj_offsets:
+            adj_cell = _adjacent_cell_id(cell, dlat, dlng)
+            all_ways.extend(_load_cell_ways_transient(adj_cell))
+          match_grid = _build_vertex_grid(all_ways)
+          match_ways = all_ways
+        else:
+          match_grid = grid
+          match_ways = ways
+        way_idx = _nearest_way_index(lat, lng, match_grid, MATCH_TOLERANCE_M)
+        if way_idx is not None:
+          attributed += 1
+          if surface_kind(match_ways[way_idx][0]) == 'unpaved':
+            unpaved += 1
 
     if attributed < len(sample) * MIN_ATTRIBUTED_SHARE:
       return None, None
