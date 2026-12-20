@@ -30,3 +30,7 @@ Take the first option that fully works:
 Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, the calibration real hardware needs, anything the user asked for.
 
 (Yes, this file also applies to agents working on the ponytail repo itself. Especially to them.)
+
+## Follow-ups
+
+- **OSM surface extract refresh** (2026-12-20): The 2022-11 OSM extract (`strava_osm.osm_surface_lines`) has thin `surface` tagging in rural France. ~57 routes remain NULL after segmented surface enrichment deployment. Refresh `extract_osm_surface.py` against a newer OSM snapshot to improve rural France coverage. Out of scope for PR #41.
