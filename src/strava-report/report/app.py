@@ -1285,7 +1285,9 @@ ROUTES_TEMPLATE = """
             if (state.dist > 0) {
                 list.sort((a, b) => Math.abs((a.distance_km ?? 0) - state.dist) - Math.abs((b.distance_km ?? 0) - state.dist));
             } else if (state.hasGeo) {
-                list.sort((a, b) => (a.distance_from_search_km ?? Infinity) - (b.distance_from_search_km ?? Infinity));
+                list.sort((a, b) =>
+                    ((a.distance_from_search_km ?? Infinity) - (b.distance_from_search_km ?? Infinity)) ||
+                    ((a.distance_km ?? Infinity) - (b.distance_km ?? Infinity)));
             } else {
                 list.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
             }
@@ -1853,7 +1855,7 @@ def routes():
 
     where_sql = " AND ".join(where_clauses)
     distance_select = f", ST_DISTANCE(route_geog, {distance_geo}) AS distance_m" if geo else ""
-    order_sql = "distance_m ASC, updated_at DESC" if geo else "updated_at DESC"
+    order_sql = "distance_m ASC, distance_km ASC" if geo else "updated_at DESC"
 
     data_query = f"""
         SELECT
