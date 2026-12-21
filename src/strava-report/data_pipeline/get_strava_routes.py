@@ -79,13 +79,6 @@ def parse_arguments():
       description='Fetch Strava routes and load into BigQuery.'
   )
   parser.add_argument(
-      '-n',
-      '--num-routes',
-      type=int,
-      default=100,
-      help='Maximum number of routes to fetch (default: 100)',
-  )
-  parser.add_argument(
       '--replace',
       action='store_true',
       help='Replace the destination table instead of appending',
@@ -113,18 +106,20 @@ def fetch_athlete_id(token):
   return response.json()['id']
 
 
-def fetch_routes(token, athlete_id, num_routes=100):
-  """Paginate through the athlete's saved routes."""
+def fetch_routes(token, athlete_id):
+  """Paginate through all of the athlete's saved routes until exhaustion.
+
+  The list endpoint exposes no sort/filter parameter, so a fetch cap would
+  silently drop whichever routes fall past it; paginate to the empty page.
+  """
   routes = []
   page = 1
   headers = {'Authorization': f'Bearer {token}'}
-  while len(routes) < num_routes:
-    remaining = num_routes - len(routes)
-    per_page = min(ROUTES_PER_PAGE, remaining)
+  while True:
     response = requests.get(
         f'{STRAVA_API_BASE}/athletes/{athlete_id}/routes',
         headers=headers,
-        params={'page': page, 'per_page': per_page},
+        params={'page': page, 'per_page': ROUTES_PER_PAGE},
         timeout=STRAVA_TIMEOUT_S,
     )
     response.raise_for_status()
@@ -293,7 +288,7 @@ def main():
   args = parse_arguments()
   token = get_valid_token()
   athlete_id = fetch_athlete_id(token)
-  routes_raw = fetch_routes(token, athlete_id, num_routes=args.num_routes)
+  routes_raw = fetch_routes(token, athlete_id)
 
   if not routes_raw:
     print('No routes returned.')
