@@ -49,3 +49,4 @@ def routes(_: str = Depends(verify_api_key)):
 def alerts(_: str = Depends(verify_api_key)):
     return get_alerts()
 # WIF weather test
+# WIF weather test 2
