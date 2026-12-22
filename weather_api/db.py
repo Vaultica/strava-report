@@ -1,0 +1,144 @@
+"""BigQuery client and queries for the weather API."""
+
+import os
+from google.cloud import bigquery
+
+PROJECT_ID = 'secret-compass-181513'
+DATASET = os.environ.get('ROUTES_DATASET', 'strava')
+
+_client = None
+
+
+def get_client() -> bigquery.Client:
+    global _client
+    if _client is None:
+        _client = bigquery.Client(project=PROJECT_ID)
+    return _client
+
+
+def query(sql: str) -> list[dict]:
+    """Execute a BigQuery query and return rows as dicts."""
+    client = get_client()
+    job = client.query(sql)
+    return [dict(row) for row in job.result()]
+
+
+def get_windows(days: int = 7, min_score: float = 0) -> list[dict]:
+    """Best window per route per day, sorted by score."""
+    sql = f"""
+    SELECT
+        w.route_id,
+        r.name as route_name,
+        DATE(w.slot_start) as day,
+        w.slot_start,
+        w.slot_end,
+        w.score,
+        w.precip_prob,
+        w.precip_mm,
+        w.wind_kmh,
+        w.gust_kmh,
+        w.temp_c,
+        w.flags
+    FROM `{PROJECT_ID}.{DATASET}.route_weather_windows` w
+    JOIN `{PROJECT_ID}.{DATASET}.routes_features` r
+      ON r.route_key = w.route_id
+    WHERE w.slot_start >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {days} DAY)
+      AND w.score >= {min_score}
+    QUALIFY ROW_NUMBER() OVER (
+      PARTITION BY w.route_id, DATE(w.slot_start)
+      ORDER BY w.score DESC
+    ) = 1
+    ORDER BY day, score DESC
+    """
+    return query(sql)
+
+
+def get_route_windows(route_id: str, day: str = None) -> list[dict]:
+    """All slots for one route on a given day."""
+    day_filter = f"AND DATE(slot_start) = '{day}'" if day else ""
+    sql = f"""
+    SELECT
+        w.route_id,
+        r.name as route_name,
+        DATE(w.slot_start) as day,
+        w.slot_start,
+        w.slot_end,
+        w.score,
+        w.precip_prob,
+        w.precip_mm,
+        w.wind_kmh,
+        w.gust_kmh,
+        w.temp_c,
+        w.flags
+    FROM `{PROJECT_ID}.{DATASET}.route_weather_windows` w
+    JOIN `{PROJECT_ID}.{DATASET}.routes_features` r
+      ON r.route_key = w.route_id
+    WHERE w.route_id = '{route_id}'
+      {day_filter}
+    ORDER BY w.slot_start
+    """
+    return query(sql)
+
+
+def get_routes() -> list[dict]:
+    """All routes with their best upcoming window."""
+    sql = f"""
+    WITH best_windows AS (
+      SELECT
+        route_id,
+        slot_start,
+        slot_end,
+        score,
+        precip_prob,
+        precip_mm,
+        wind_kmh,
+        gust_kmh,
+        temp_c,
+        flags,
+        ROW_NUMBER() OVER (
+          PARTITION BY route_id
+          ORDER BY score DESC, slot_start
+        ) as rn
+      FROM `{PROJECT_ID}.{DATASET}.route_weather_windows`
+      WHERE slot_start >= CURRENT_TIMESTAMP()
+    )
+    SELECT
+        r.route_key as route_id,
+        r.name as route_name,
+        r.source,
+        r.distance_km,
+        r.type_label,
+        r.surface_class,
+        w.slot_start,
+        w.slot_end,
+        w.score,
+        w.precip_prob,
+        w.precip_mm,
+        w.wind_kmh,
+        w.gust_kmh,
+        w.temp_c,
+        w.flags
+    FROM `{PROJECT_ID}.{DATASET}.routes_features` r
+    LEFT JOIN best_windows w
+      ON w.route_id = r.route_key AND w.rn = 1
+    ORDER BY w.score DESC NULLS LAST
+    """
+    return query(sql)
+
+
+def get_alerts() -> list[dict]:
+    """Alert history."""
+    sql = f"""
+    SELECT
+        alert_id,
+        route_id,
+        rule_id,
+        slot_start,
+        score,
+        created_at,
+        notified_at
+    FROM `{PROJECT_ID}.{DATASET}.weather_alerts`
+    ORDER BY created_at DESC
+    LIMIT 100
+    """
+    return query(sql)

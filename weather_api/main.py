@@ -1,0 +1,50 @@
+"""Weather Window Watch — read API."""
+
+from fastapi import FastAPI, Depends, Query
+from fastapi.middleware.cors import CORSMiddleware
+
+from auth import verify_api_key
+from db import get_windows, get_route_windows, get_routes, get_alerts
+from models import WeatherWindow, RouteSummary, Alert
+
+app = FastAPI(title='Weather Window Watch API', version='1.0.0')
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=['*'],
+    allow_methods=['*'],
+    allow_headers=['*'],
+)
+
+
+@app.get('/health')
+def health():
+    return {'status': 'ok'}
+
+
+@app.get('/windows', response_model=list[WeatherWindow])
+def windows(
+    days: int = Query(7, ge=1, le=7),
+    min_score: float = Query(0, ge=0, le=10),
+    _: str = Depends(verify_api_key),
+):
+    return get_windows(days=days, min_score=min_score)
+
+
+@app.get('/routes/{route_id}/windows', response_model=list[WeatherWindow])
+def route_windows(
+    route_id: str,
+    day: str = Query(None, pattern=r'^\d{4}-\d{2}-\d{2}$'),
+    _: str = Depends(verify_api_key),
+):
+    return get_route_windows(route_id=route_id, day=day)
+
+
+@app.get('/routes', response_model=list[RouteSummary])
+def routes(_: str = Depends(verify_api_key)):
+    return get_routes()
+
+
+@app.get('/alerts', response_model=list[Alert])
+def alerts(_: str = Depends(verify_api_key)):
+    return get_alerts()

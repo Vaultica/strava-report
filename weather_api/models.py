@@ -1,0 +1,40 @@
+"""Pydantic response models for the weather API."""
+
+from datetime import datetime
+from typing import Optional
+from pydantic import BaseModel
+
+
+class WeatherWindow(BaseModel):
+    route_id: str
+    route_name: Optional[str] = None
+    day: str
+    slot_start: datetime
+    slot_end: datetime
+    score: float
+    precip_prob: Optional[int] = None
+    precip_mm: Optional[float] = None
+    wind_kmh: Optional[float] = None
+    gust_kmh: Optional[float] = None
+    temp_c: Optional[float] = None
+    flags: list[str] = []
+
+
+class RouteSummary(BaseModel):
+    route_id: str
+    route_name: str
+    source: str
+    distance_km: float
+    type_label: str
+    surface_class: str
+    best_window: Optional[WeatherWindow] = None
+
+
+class Alert(BaseModel):
+    alert_id: str
+    route_id: str
+    rule_id: str
+    slot_start: datetime
+    score: float
+    created_at: datetime
+    notified_at: Optional[datetime] = None
