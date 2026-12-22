@@ -9,6 +9,7 @@ PROJECT=secret-compass-181513
 bq cp --project_id="$PROJECT" -f strava.new_routes      strava_qa.new_routes
 bq cp --project_id="$PROJECT" -f strava.rwgps_routes    strava_qa.rwgps_routes
 bq cp --project_id="$PROJECT" -f strava.komoot_routes   strava_qa.komoot_routes
+bq cp --project_id="$PROJECT" -f strava.new_activities  strava_qa.new_activities
 
 # 2. Mint scenario variants against strava_qa.new_routes
 bq query --project_id="$PROJECT" --use_legacy_sql=false "

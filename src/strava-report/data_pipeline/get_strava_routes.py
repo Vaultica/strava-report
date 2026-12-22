@@ -149,8 +149,11 @@ def fetch_existing_enrichment(table=DESTINATION_TABLE):
   """
   query = f"""
       SELECT id, updated_at, surface, unpaved_pct, city, state, country
-      FROM `{PROJECT_ID}.{table}`
-      WHERE surface IS NOT NULL
+      FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY id ORDER BY fetched_at DESC) as rn
+        FROM `{PROJECT_ID}.{table}`
+      )
+      WHERE rn = 1 AND surface IS NOT NULL
   """
   try:
     client = bigquery.Client(project=PROJECT_ID)
