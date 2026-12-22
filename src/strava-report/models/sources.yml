@@ -9,6 +9,7 @@ sources:
       - name: new_routes
       - name: rwgps_routes
       - name: komoot_routes
+      - name: raw_hourly_forecast
 
   - name: osm
     database: bigquery-public-data

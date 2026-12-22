@@ -29,3 +29,19 @@ models:
       these datasets are in europe-west2, and its snapshot is frozen (Nov 2021).
       If it exists it is stale; prefer the source-provided surface data in
       routes_features.
+
+  - name: stg_weather__hourly
+    description: >
+      Staging view: deduplicated hourly weather forecasts from raw_hourly_forecast,
+      joined with route metadata. Written only by dbt.
+
+  - name: route_weather_windows
+    description: >
+      Serving table for the Weather Window Watch: 3-hour slots per route with
+      a 0-10 ride score and condition flags (Dry, Wet trail risk, Gusty, Cold).
+      Table materialized by dbt from stg_weather__hourly.
+
+  - name: weather_alerts
+    description: >
+      Alert rows emitted when a weather window crosses a rule threshold
+      (v1: score >= 8 on a weekend morning). Table materialized by dbt.
