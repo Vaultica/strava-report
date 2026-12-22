@@ -1,6 +1,6 @@
 # Vibe Coding Agent Manual
 
-A quick-reference developer guide for vibe coding on **strava-report**, preserving **Conceptual Integrity**, optimizing token costs, dynamically switching models, and orchestrating specialized subagents.
+A quick-reference developer guide for vibe coding on **strava-report**, preserving **Conceptual Integrity** and optimizing token costs.
 
 ---
 
@@ -10,8 +10,8 @@ To move fast while preserving architectural integrity across pipelines, dbt mode
 
 1. **Explore & Plan (Workhorse):** Align on schema, API contracts, and pipeline boundaries before writing code.
 2. **Build & Iterate (Workhorse):** Implement surgical changes inside `data_pipeline/`, `models/strava/`, or `weather_api/`.
-3. **Audit & Verify (Ultra-Budget Subagents):** Run `@reviewer` (architectural invariant check) → `@tester` (run dbt tests + pipeline tests) → `@scribe` (in-session specs & local commit).
-4. **Ship & Close (Gated Subagents):** Run `@deploy_assistant` (triggers GHA workflow, pauses for human approval) and `@session_closer` when finishing a build session.
+3. **Audit & Verify:** Run `dbt test --target qa` and pipeline tests. Review `git diff` before committing.
+4. **Ship & Close:** Trigger GHA workflow for deployment. Update `CHANGELOG.md` when finishing a build session.
 
 ---
 
@@ -19,7 +19,7 @@ To move fast while preserving architectural integrity across pipelines, dbt mode
 
 | Tier | Model | When to Use in strava-report |
 | :--- | :--- | :--- |
-| **Ultra-Budget** | Cheap/fast model | • All specialized subagents (`@reviewer`, `@tester`, `@scribe`, `@deploy_assistant`, `@session_closer`)<br>• Running dbt tests & pipeline tests<br>• Updating markdown docs & code formatting |
+| **Ultra-Budget** | Cheap/fast model | • Running dbt tests & pipeline tests<br>• Updating markdown docs & code formatting |
 | **Workhorse (Default)** | Standard model | • Writing pipeline scripts (`data_pipeline/*.py`)<br>• Crafting dbt models (`models/strava/*.sql`)<br>• Building FastAPI endpoints (`weather_api/*.py`) |
 | **Deep Reasoning** | Pro model | • Architectural redesigns & multi-pipeline refactors<br>• Scoring formula calibration & algorithm design<br>• Complex BigQuery partition optimization |
 
@@ -42,21 +42,7 @@ To move fast while preserving architectural integrity across pipelines, dbt mode
 
 ---
 
-## 4. Specialized Project Subagents (`.vibe/agents/`)
-
-Subagents execute in isolated context loops on a cheap model so long test tracebacks, build logs, and diffs never bloat your main session context.
-
-| Subagent | Role & Gate | Example Prompt |
-| :--- | :--- | :--- |
-| **`@reviewer`** | Audits `git diff` against `AGENTS.md` invariants, pipeline boundaries, and model docstrings. | `@reviewer audit my uncommitted changes before I run dbt` |
-| **`@tester`** | Runs `dbt test --target qa` and pipeline unit tests, diagnoses tracebacks. | `@tester run dbt tests and verify weather scoring` |
-| **`@scribe`** | Updates `CHANGELOG.md` or `docs/` and creates local Conventional Commits (never pushes). | `@scribe update CHANGELOG.md and stage/commit my changes` |
-| **`@deploy_assistant`** | Triggers GHA workflow, **pauses for human sign-off**, verifies deployment. | `@deploy_assistant trigger weather pipeline deployment` |
-| **`@session_closer`** | Triggered by **"close the build session"**: verifies `CHANGELOG.md` is up to date, **pauses before `git push`**. | `close the build session` |
-
----
-
-## 5. Parallel Spec-Driven Builds (Git Worktrees)
+## 4. Parallel Spec-Driven Builds (Git Worktrees)
 
 When running multiple autonomous agents in parallel (see `AGENT_WORKFLOW_GUARDRAILS.md`):
 
@@ -72,13 +58,13 @@ When running multiple autonomous agents in parallel (see `AGENT_WORKFLOW_GUARDRA
 
 ---
 
-## 6. Context Hygiene (`.vibeignore`)
+## 5. Context Hygiene (`.vibeignore`)
 
 `.vibeignore` excludes `.venv/`, `__pycache__/`, `.git/`, `.env`, `target/`, and temporary artifacts so file searches stay fast and cheap. Restart Vibe after editing `.vibeignore`.
 
 ---
 
-## 7. Fast Developer Cheatsheet
+## 6. Fast Developer Cheatsheet
 
 ```bash
 # Run dbt tests against QA:

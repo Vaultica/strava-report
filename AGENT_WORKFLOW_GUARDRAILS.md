@@ -62,5 +62,5 @@ To prevent parallel test runs or pipeline jobs from corrupting production BigQue
 ## 5. Session Closure Audit
 
 1. **Mandatory Checklist Reconciliation:**
-   - During session closure (`@session_closer`), agents **MUST** audit `CHANGELOG.md` and recent git commits against the project roadmap.
+   - During session closure, agents **MUST** audit `CHANGELOG.md` and recent git commits against the project roadmap.
    - Every feature completed during the session must have its corresponding entry added to `CHANGELOG.md` before commit and push.
