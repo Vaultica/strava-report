@@ -35,7 +35,7 @@ fi
 if [ "$MODE" = all ] || [ "$MODE" = routes ]; then
   echo "=== Deploying job $ROUTES_JOB ==="
   gcloud run jobs deploy "$ROUTES_JOB" --project "$PROJECT" --region "$REGION" --source "$SRC" \
-    --args routes \
+    --args sync \
     --service-account "strava-runner-sa@$PROJECT.iam.gserviceaccount.com" \
     --cpu 1 --memory 2Gi --max-retries 3 --task-timeout 3600
 fi

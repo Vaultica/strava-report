@@ -21,7 +21,8 @@ from strava_auth import PROJECT_ID, get_secret
 from surface_enrichment import enrich_route_surface
 
 # --- CONFIGURATION & CONSTANTS ---
-DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.rwgps_routes')
+DATASET = os.environ.get('ROUTES_DATASET', 'strava')
+DESTINATION_TABLE = f'{DATASET}.rwgps_routes'
 
 RWGPS_API_BASE = 'https://ridewithgps.com/api/v1'
 ROUTES_PER_PAGE = 50

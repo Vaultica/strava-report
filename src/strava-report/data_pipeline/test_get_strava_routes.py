@@ -27,12 +27,14 @@ class TestRouteFetching(unittest.TestCase):
     mock_resp_p1.json.return_value = [{"id": i} for i in range(30)]
     mock_resp_p2 = MagicMock()
     mock_resp_p2.json.return_value = [{"id": i} for i in range(30, 40)]
+    mock_resp_p3 = MagicMock()
+    mock_resp_p3.json.return_value = []
 
-    mock_requests_get.side_effect = [mock_resp_p1, mock_resp_p2]
+    mock_requests_get.side_effect = [mock_resp_p1, mock_resp_p2, mock_resp_p3]
 
-    res = app.fetch_routes("token", 12345, num_routes=40)
+    res = app.fetch_routes("token", 12345)
     self.assertEqual(len(res), 40)
-    self.assertEqual(mock_requests_get.call_count, 2)
+    self.assertEqual(mock_requests_get.call_count, 3)
 
   @patch("requests.get")
   def test_fetch_routes_stops_on_empty_page(self, mock_requests_get):
@@ -40,7 +42,7 @@ class TestRouteFetching(unittest.TestCase):
     mock_resp.json.return_value = []
     mock_requests_get.return_value = mock_resp
 
-    self.assertEqual(app.fetch_routes("token", 12345, num_routes=100), [])
+    self.assertEqual(app.fetch_routes("token", 12345), [])
 
 
 class TestPolylineDecoding(unittest.TestCase):
@@ -153,6 +155,7 @@ class TestTransformRoutes(unittest.TestCase):
 
 class TestMainFlow(unittest.TestCase):
 
+  @patch("get_strava_routes.fetch_existing_enrichment")
   @patch("get_strava_routes.load_to_bigquery")
   @patch("get_strava_routes.transform_routes")
   @patch("get_strava_routes.fetch_routes")
@@ -167,17 +170,19 @@ class TestMainFlow(unittest.TestCase):
       mock_fetch,
       mock_transform,
       mock_load,
+      mock_known,
   ):
-    mock_parse.return_value = MagicMock(num_routes=100, replace=False, max_enrich=20)
+    mock_parse.return_value = MagicMock(replace=False, max_enrich=20)
     mock_token.return_value = "fake_token"
     mock_athlete.return_value = 12345
     mock_fetch.return_value = [{"id": 1}]
+    mock_known.return_value = {}
     mock_df = MagicMock()
     mock_transform.return_value = mock_df
 
     app.main()
 
-    mock_fetch.assert_called_once_with("fake_token", 12345, num_routes=100)
+    mock_fetch.assert_called_once_with("fake_token", 12345)
     mock_transform.assert_called_once_with(
         [{"id": 1}], app.MY_COLS, "fake_token", known_enrichment={}, max_enrich=20
     )
@@ -200,7 +205,7 @@ class TestMainFlow(unittest.TestCase):
       mock_load,
       mock_known,
   ):
-    mock_parse.return_value = MagicMock(num_routes=100, replace=True, max_enrich=20)
+    mock_parse.return_value = MagicMock(replace=True, max_enrich=20)
     mock_token.return_value = "fake_token"
     mock_athlete.return_value = 12345
     mock_fetch.return_value = [{"id": 1}]

@@ -1,35 +1,103 @@
 #!/bin/bash
 set -e
 
-# Usage: entrypoint.sh [all|activities|routes] [args for the selected fetchers]
-# Modes let schedulers decouple the nightly activity load from the (more
-# expensive) route refresh. 'all' preserves the original single-job behavior.
-# Extra args are forwarded to the selected fetch scripts only.
-MODE="${1:-all}"
-case "$MODE" in
-  all|activities|routes) ;;
-  *) echo "Unknown mode: $MODE (expected all|activities|routes)"; exit 2 ;;
+# Usage:
+#   entrypoint.sh activities                                            # activity ingestion
+#   entrypoint.sh sync    [--source S] [--replace] [--max-enrich N]     # daily routes incremental
+#   entrypoint.sh enrich  [--source S] [--type location|surface|both] [--max-enrich N] [--replace]
+#
+# --source defaults to all (strava,rwgps,komoot); comma-separated for a subset.
+# 'routes' and 'all' are kept as legacy aliases so existing scheduled jobs keep working.
+# sync/enrich forward only --replace/--max-enrich to the fetchers; --source/--type are
+# consumed here. enrich without --replace re-runs enrichment on BigQuery-stored geometry
+# (enrich_routes.py); enrich --replace is a full re-fetch + reprocess via the sync fetchers.
+
+OPERATION="${1:-sync}"
+case "$OPERATION" in
+  all|activities|routes|sync|enrich) ;;
+  *) echo "Unknown operation: $OPERATION (expected all|activities|routes|sync|enrich)"; exit 2 ;;
 esac
 if [ $# -gt 0 ]; then shift; fi
 
-if [ "$MODE" = "all" ] || [ "$MODE" = "activities" ]; then
-  echo "=== 1. Running Strava Activity Ingestion ==="
-  python /app/data_pipeline/get_strava_activities.py "$@"
-fi
+SOURCE="all"
+TYPE="both"
+REPLACE=""
+MAX_ENRICH=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --source)       SOURCE="$2"; shift 2 ;;
+    --source=*)     SOURCE="${1#*=}"; shift ;;
+    --type)         TYPE="$2"; shift 2 ;;
+    --type=*)       TYPE="${1#*=}"; shift ;;
+    --max-enrich)   MAX_ENRICH="$2"; shift 2 ;;
+    --max-enrich=*) MAX_ENRICH="${1#*=}"; shift ;;
+    --replace)      REPLACE="1"; shift ;;
+    *) echo "Unknown flag: $1"; exit 2 ;;
+  esac
+done
 
-if [ "$MODE" = "all" ] || [ "$MODE" = "routes" ]; then
-  echo "=== 2. Running Strava Routes Ingestion ==="
-  python /app/data_pipeline/get_strava_routes.py "$@"
+# Legacy alias: 'routes' is now 'sync'.
+if [ "$OPERATION" = "routes" ]; then OPERATION="sync"; fi
 
-  echo "=== 3. Running RideWithGPS Routes Ingestion ==="
-  python /app/data_pipeline/get_ridewithgps_routes.py "$@"
+run_sync_source() {
+  local src="$1"
+  local script=""
+  case "$src" in
+    strava) script=get_strava_routes.py ;;
+    rwgps)  script=get_ridewithgps_routes.py ;;
+    komoot) script=get_komoot_routes.py ;;
+    *) echo "Unknown source: $src (expected strava|rwgps|komoot)"; exit 2 ;;
+  esac
+  local args=()
+  if [ -n "$REPLACE" ]; then args+=(--replace); fi
+  if [ -n "$MAX_ENRICH" ]; then args+=(--max-enrich "$MAX_ENRICH"); fi
+  echo "=== Syncing routes: $src ==="
+  python "/app/data_pipeline/$script" "${args[@]}"
+}
 
-  echo "=== 3b. Running Komoot Routes Ingestion ==="
-  python /app/data_pipeline/get_komoot_routes.py "$@"
-fi
+run_selected_sources() {
+  local sources="$SOURCE"
+  if [ "$sources" = "all" ]; then sources="strava,rwgps,komoot"; fi
+  local src_arr=()
+  IFS=',' read -ra src_arr <<< "$sources"
+  local src
+  for src in "${src_arr[@]}"; do
+    run_sync_source "$src"
+  done
+}
 
-echo "=== 4. Running dbt Transformation (All Models) ==="
+case "$OPERATION" in
+  activities)
+    echo "=== 1. Running Strava Activity Ingestion ==="
+    python /app/data_pipeline/get_strava_activities.py
+    ;;
+  all)
+    echo "=== 1. Running Strava Activity Ingestion ==="
+    python /app/data_pipeline/get_strava_activities.py
+    run_selected_sources
+    ;;
+  sync)
+    run_selected_sources
+    ;;
+  enrich)
+    if [ -n "$REPLACE" ]; then
+      # Full reprocess: re-fetch from source and replace (same as sync --replace).
+      run_selected_sources
+    else
+      echo "=== Re-enriching routes from stored geometry (type=$TYPE) ==="
+      enrich_args=(--source "$SOURCE" --type "$TYPE")
+      if [ -n "$MAX_ENRICH" ]; then enrich_args+=(--max-enrich "$MAX_ENRICH"); fi
+      python /app/data_pipeline/enrich_routes.py "${enrich_args[@]}"
+    fi
+    ;;
+esac
+
+echo "=== Running dbt Transformation (All Models) ==="
 cd /app
-dbt run --profiles-dir .
+DBT_TARGET="prod"
+if [ "${ROUTES_DATASET:-strava}" = "strava_qa" ]; then
+  DBT_TARGET="qa"
+fi
+dbt run --profiles-dir . --target "$DBT_TARGET"
 
-echo "=== Pipeline Completed Successfully ($MODE) ==="
+echo "=== Pipeline Completed Successfully ($OPERATION) ==="
