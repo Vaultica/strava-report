@@ -93,7 +93,9 @@ def fetch_latest_rows(table, do_surface, do_location):
   where_clause = ' OR '.join(f'({f})' for f in filters) if filters else '1=1'
   query = f"""
       SELECT {columns} FROM (
-        SELECT *, ROW_NUMBER() OVER (PARTITION BY id ORDER BY fetched_at DESC) as rn
+        SELECT id, coords_json, surface, unpaved_pct, fetched_at,
+               start_lat, start_lng, city, state, country,
+               ROW_NUMBER() OVER (PARTITION BY id ORDER BY fetched_at DESC) as rn
         FROM `{PROJECT_ID}.{table}`
       )
       WHERE rn = 1 AND {where_clause}
