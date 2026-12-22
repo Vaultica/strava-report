@@ -89,7 +89,8 @@ def fetch_latest_rows(table, do_surface, do_location):
     filters.append('surface IS NULL')
   if do_location:
     filters.append('(city IS NULL OR state IS NULL OR country IS NULL)')
-  where_clause = ' AND '.join(filters) if filters else '1=1'
+  # OR the filters: a row needs enrichment if EITHER surface OR location is missing
+  where_clause = ' OR '.join(f'({f})' for f in filters) if filters else '1=1'
   query = f"""
       SELECT {columns} FROM (
         SELECT *, ROW_NUMBER() OVER (PARTITION BY id ORDER BY fetched_at DESC) as rn
