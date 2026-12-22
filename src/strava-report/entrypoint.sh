@@ -94,6 +94,10 @@ esac
 
 echo "=== Running dbt Transformation (All Models) ==="
 cd /app
-dbt run --profiles-dir .
+DBT_TARGET="prod"
+if [ "${ROUTES_DATASET:-strava}" = "strava_qa" ]; then
+  DBT_TARGET="qa"
+fi
+dbt run --profiles-dir . --target "$DBT_TARGET"
 
 echo "=== Pipeline Completed Successfully ($OPERATION) ==="
