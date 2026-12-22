@@ -1,0 +1,4 @@
+steps:
+- name: 'gcr.io/cloud-builders/docker'
+  args: ['build', '-f', 'Dockerfile.weather', '-t', 'europe-west2-docker.pkg.dev/secret-compass-181513/strava-repo/weather-pipeline:latest', '.']
+images: ['europe-west2-docker.pkg.dev/secret-compass-181513/strava-repo/weather-pipeline:latest']
