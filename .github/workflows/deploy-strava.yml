@@ -13,6 +13,10 @@ on:
       - '!src/strava-report/models/strava/route_weather_windows.sql'
       - '!src/strava-report/models/strava/weather_alerts.sql'
 
+permissions:
+  id-token: write
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -22,7 +26,8 @@ jobs:
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          workload_identity_provider: projects/759946514926/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          service_account: github-actions@secret-compass-181513.iam.gserviceaccount.com
 
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v2
