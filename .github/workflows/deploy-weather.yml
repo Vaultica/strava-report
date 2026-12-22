@@ -1,0 +1,65 @@
+name: Deploy Weather Pipeline and API
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/strava-report/data_pipeline/get_weather_forecasts.py'
+      - 'src/strava-report/models/strava/stg_weather__hourly.sql'
+      - 'src/strava-report/models/strava/route_weather_windows.sql'
+      - 'src/strava-report/models/strava/weather_alerts.sql'
+      - 'src/strava-report/Dockerfile.weather'
+      - 'src/strava-report/entrypoint.weather.sh'
+      - 'weather_api/**'
+
+jobs:
+  deploy-weather-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push weather pipeline image
+        run: |
+          cd src/strava-report
+          gcloud builds submit --config cloudbuild.weather.yaml \
+            --project=secret-compass-181513 \
+            --timeout=600s
+
+      - name: Update Cloud Run job
+        run: |
+          gcloud run jobs update weather-pipeline-job \
+            --image=europe-west2-docker.pkg.dev/secret-compass-181513/strava-repo/weather-pipeline:latest \
+            --project=secret-compass-181513 \
+            --region=europe-west2
+
+  deploy-weather-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy weather API
+        run: |
+          cd weather_api
+          gcloud run deploy weather-api \
+            --source . \
+            --project=secret-compass-181513 \
+            --region=europe-west2 \
+            --allow-unauthenticated \
+            --set-env-vars="ROUTES_DATASET=strava" \
+            --set-secrets="WEATHER_API_KEY=weather-api-key:latest"
