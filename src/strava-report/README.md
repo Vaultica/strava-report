@@ -20,3 +20,4 @@ Try running the following commands:
 # WIF test 5
 # WIF test 6
 # WIF test 7
+# WIF test 8
