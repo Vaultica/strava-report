@@ -5,6 +5,7 @@ set -e
 #   entrypoint.sh activities                                            # activity ingestion
 #   entrypoint.sh sync    [--source S] [--replace] [--max-enrich N]     # daily routes incremental
 #   entrypoint.sh enrich  [--source S] [--type location|surface|both] [--max-enrich N] [--replace]
+#   entrypoint.sh weather                                               # weather forecast ingestion + dbt
 #
 # --source defaults to all (strava,rwgps,komoot); comma-separated for a subset.
 # 'routes' and 'all' are kept as legacy aliases so existing scheduled jobs keep working.
@@ -14,8 +15,8 @@ set -e
 
 OPERATION="${1:-sync}"
 case "$OPERATION" in
-  all|activities|routes|sync|enrich) ;;
-  *) echo "Unknown operation: $OPERATION (expected all|activities|routes|sync|enrich)"; exit 2 ;;
+  all|activities|routes|sync|enrich|weather) ;;
+  *) echo "Unknown operation: $OPERATION (expected all|activities|routes|sync|enrich|weather)"; exit 2 ;;
 esac
 if [ $# -gt 0 ]; then shift; fi
 
@@ -90,14 +91,23 @@ case "$OPERATION" in
       python /app/data_pipeline/enrich_routes.py "${enrich_args[@]}"
     fi
     ;;
+  weather)
+    echo "=== Fetching Weather Forecasts ==="
+    python /app/data_pipeline/get_weather_forecasts.py
+    ;;
 esac
 
-echo "=== Running dbt Transformation (All Models) ==="
+echo "=== Running dbt Transformation ==="
 cd /app
 DBT_TARGET="prod"
 if [ "${ROUTES_DATASET:-strava}" = "strava_qa" ]; then
   DBT_TARGET="qa"
 fi
-dbt run --profiles-dir . --target "$DBT_TARGET"
+
+if [ "$OPERATION" = "weather" ]; then
+  dbt run --profiles-dir . --target "$DBT_TARGET" --select stg_weather__hourly route_weather_windows weather_alerts
+else
+  dbt run --profiles-dir . --target "$DBT_TARGET"
+fi
 
 echo "=== Pipeline Completed Successfully ($OPERATION) ==="
