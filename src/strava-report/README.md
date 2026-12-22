@@ -17,3 +17,4 @@ Try running the following commands:
 # WIF test 2
 # WIF test 3
 # WIF test 4
+# WIF test 5
