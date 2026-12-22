@@ -131,7 +131,8 @@ def enrich_dataframe(df, do_location, do_surface, max_enrich, overwrite_surface)
   budget = max_enrich
   changed_idx = []
   surfaces_run = 0
-  for idx, row in df.iterrows():
+  total = len(df)
+  for i, (idx, row) in enumerate(df.iterrows()):
     changed = False
     if do_location:
       new_loc = reverse_geocode(row.get('start_lat'), row.get('start_lng'))
@@ -163,6 +164,10 @@ def enrich_dataframe(df, do_location, do_surface, max_enrich, overwrite_surface)
     if changed:
       df.at[idx, 'fetched_at'] = fetched_at
       changed_idx.append(idx)
+    if (i + 1) % 10 == 0 or i + 1 == total:
+      print(f'  Row {i + 1}/{total} processed '
+            f'({surfaces_run} surfaces run, {len(changed_idx)} changed).',
+            flush=True)
   out = df.loc[changed_idx] if changed_idx else df.iloc[0:0]
   return out, {'surfaces_run': surfaces_run, 'changed': len(changed_idx)}
 
@@ -174,7 +179,9 @@ def enrich_source(source, do_location, do_surface, max_enrich):
         f"native source data, not Overpass). To refresh it, run: sync --source {source}"
     )
   table = SOURCE_TABLES[source]
+  print(f'{table}: fetching rows needing enrichment...', flush=True)
   df = fetch_latest_rows(table, do_surface, do_location)
+  print(f'{table}: {len(df)} rows need enrichment.', flush=True)
   if df.empty:
     print(f'{table}: no rows found.')
     return
