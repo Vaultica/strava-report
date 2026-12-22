@@ -14,6 +14,7 @@ native-first surface). Only strava surface is fully recomputed.
 
 import argparse
 import json
+import os
 
 import pandas as pd
 import pandas_gbq as gbq
@@ -23,12 +24,11 @@ from geocoding import reverse_geocode
 from strava_auth import PROJECT_ID
 from surface_enrichment import enrich_route_surface
 
-# shortcut: assumes default table names; add per-source env vars if the fetchers'
-# BQ_DESTINATION_TABLE override is ever used, so enrich reads the same tables.
+DATASET = os.environ.get('ROUTES_DATASET', 'strava')
 SOURCE_TABLES = {
-    'strava': 'strava.new_routes',
-    'rwgps': 'strava.rwgps_routes',
-    'komoot': 'strava.komoot_routes',
+    'strava': f'{DATASET}.new_routes',
+    'rwgps': f'{DATASET}.rwgps_routes',
+    'komoot': f'{DATASET}.komoot_routes',
 }
 # Sources whose surface may be recomputed from geometry via Overpass.
 SURFACE_SUPPORTED = {'strava', 'rwgps'}

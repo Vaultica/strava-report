@@ -16,7 +16,8 @@ from strava_auth import PROJECT_ID, get_valid_token
 from surface_enrichment import enrich_route_surface
 
 # --- CONFIGURATION & CONSTANTS ---
-DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.new_routes')
+DATASET = os.environ.get('ROUTES_DATASET', 'strava')
+DESTINATION_TABLE = f'{DATASET}.new_routes'
 
 STRAVA_API_BASE = 'https://www.strava.com/api/v3'
 ROUTES_PER_PAGE = 30

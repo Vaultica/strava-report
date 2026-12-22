@@ -30,7 +30,8 @@ from strava_auth import PROJECT_ID, get_secret
 from surface_enrichment import haversine_m, surface_class_from_pct
 
 # --- CONFIGURATION & CONSTANTS ---
-DESTINATION_TABLE = os.environ.get('BQ_DESTINATION_TABLE', 'strava.komoot_routes')
+DATASET = os.environ.get('ROUTES_DATASET', 'strava')
+DESTINATION_TABLE = f'{DATASET}.komoot_routes'
 
 KOMOOT_API_BASE = 'https://api.komoot.de/v007'
 TOURS_PER_PAGE = 100
