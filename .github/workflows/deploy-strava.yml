@@ -1,0 +1,58 @@
+name: Deploy Strava Pipeline and Dashboard
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/strava-report/**'
+      - '!src/strava-report/Dockerfile.weather'
+      - '!src/strava-report/entrypoint.weather.sh'
+      - '!src/strava-report/cloudbuild.weather.yaml'
+      - '!src/strava-report/data_pipeline/get_weather_forecasts.py'
+      - '!src/strava-report/models/strava/stg_weather__hourly.sql'
+      - '!src/strava-report/models/strava/route_weather_windows.sql'
+      - '!src/strava-report/models/strava/weather_alerts.sql'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push pipeline image
+        run: |
+          cd src/strava-report
+          gcloud builds submit --config cloudbuild.yaml \
+            --project=secret-compass-181513 \
+            --timeout=600s
+
+      - name: Update routes job (prod)
+        run: |
+          gcloud run jobs update strava-routes-job \
+            --image=europe-west2-docker.pkg.dev/secret-compass-181513/strava-repo/strava-pipeline:latest \
+            --project=secret-compass-181513 \
+            --region=europe-west2
+
+      - name: Update routes job (QA)
+        run: |
+          gcloud run jobs update strava-routes-job-qa \
+            --image=europe-west2-docker.pkg.dev/secret-compass-181513/strava-repo/strava-pipeline:latest \
+            --project=secret-compass-181513 \
+            --region=europe-west2
+
+      - name: Deploy dashboard app
+        run: |
+          cd src/strava-report/report
+          gcloud run deploy strava-report \
+            --source . \
+            --project=secret-compass-181513 \
+            --region=europe-west2 \
+            --allow-unauthenticated
