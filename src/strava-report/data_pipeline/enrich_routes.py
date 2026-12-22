@@ -73,11 +73,29 @@ def selected_sources(source_arg):
   return sources
 
 
-def fetch_latest_rows(table):
-  """Latest row per route id (by fetched_at), with all columns preserved."""
+def fetch_latest_rows(table, do_surface, do_location):
+  """Latest row per route id that needs enrichment, with only needed columns.
+
+  Filters to rows where surface IS NULL (for surface enrichment) or location
+  fields are NULL (for location enrichment), after deduplicating by fetched_at.
+  Only selects columns needed for enrichment to avoid reading large JSON fields.
+  """
+  columns = (
+      'id, coords_json, surface, unpaved_pct, fetched_at, '
+      'start_lat, start_lng, city, state, country'
+  )
+  filters = []
+  if do_surface:
+    filters.append('surface IS NULL')
+  if do_location:
+    filters.append('(city IS NULL OR state IS NULL OR country IS NULL)')
+  where_clause = ' AND '.join(filters) if filters else '1=1'
   query = f"""
-      SELECT * FROM `{PROJECT_ID}.{table}`
-      QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY fetched_at DESC) = 1
+      SELECT {columns} FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY id ORDER BY fetched_at DESC) as rn
+        FROM `{PROJECT_ID}.{table}`
+      )
+      WHERE rn = 1 AND {where_clause}
   """
   return gbq.read_gbq(query, project_id=PROJECT_ID)
 
@@ -153,7 +171,7 @@ def enrich_source(source, do_location, do_surface, max_enrich):
         f"native source data, not Overpass). To refresh it, run: sync --source {source}"
     )
   table = SOURCE_TABLES[source]
-  df = fetch_latest_rows(table)
+  df = fetch_latest_rows(table, do_surface, do_location)
   if df.empty:
     print(f'{table}: no rows found.')
     return
