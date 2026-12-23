@@ -7,10 +7,10 @@ import '../models.dart';
 import '../widgets/score_badge.dart';
 
 class RouteDetailScreen extends StatelessWidget {
-  final WeatherWindow window;
+  final WeatherWindow? window;
   final RouteSummary? route;
 
-  const RouteDetailScreen({super.key, required this.window, this.route});
+  const RouteDetailScreen({super.key, this.window, this.route});
 
   String get _sourceLabel {
     if (route == null) return '';
@@ -38,8 +38,9 @@ class RouteDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final title = window?.routeName ?? route?.routeName ?? 'Route';
     return Scaffold(
-      appBar: AppBar(title: Text(window.routeName ?? window.routeId)),
+      appBar: AppBar(title: Text(title)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -87,102 +88,112 @@ class RouteDetailScreen extends StatelessWidget {
             ),
             const SizedBox(height: 16),
           ],
-          // Score header
-          Row(
-            children: [
-              ScoreBadge(score: window.score, size: 72),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${window.day} · ${window.timeRange}',
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      window.flags.isEmpty
-                          ? 'Good riding conditions'
-                          : window.flags.join(' · '),
-                      style: TextStyle(color: Colors.grey[600]),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          // Metric tiles
-          GridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: 2,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-            childAspectRatio: 2.5,
-            children: [
-              _metricTile('Rain', '${window.precipProb ?? 0}%', Icons.water_drop),
-              _metricTile('Wind', '${window.windKmh?.toStringAsFixed(0) ?? "—"} km/h', Icons.air),
-              _metricTile('Temp', '${window.tempC?.toStringAsFixed(0) ?? "—"}°C', Icons.thermostat),
-              _metricTile('Gusts', '${window.gustKmh?.toStringAsFixed(0) ?? "—"} km/h', Icons.storm),
-            ],
-          ),
-          const SizedBox(height: 24),
-          // Hourly chart
-          const Text(
-            'Hourly score',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 200,
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: LineChart(
-                  LineChartData(
-                    lineBarsData: [
-                      LineChartBarData(
-                        spots: [
-                          const FlSpot(0, 7),
-                          const FlSpot(1, 8),
-                          FlSpot(2, window.score),
-                          const FlSpot(3, 6),
-                        ],
-                        isCurved: true,
-                        color: Colors.green,
-                        barWidth: 3,
+          // Weather section (only when window available)
+          if (window != null) ...[
+            // Score header
+            Row(
+              children: [
+                ScoreBadge(score: window!.score, size: 72),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${window!.day} · ${window!.timeRange}',
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        window!.flags.isEmpty
+                            ? 'Good riding conditions'
+                            : window!.flags.join(' · '),
+                        style: TextStyle(color: Colors.grey[600]),
                       ),
                     ],
-                    titlesData: FlTitlesData(
-                      bottomTitles: AxisTitles(
-                        sideTitles: SideTitles(
-                          showTitles: true,
-                          interval: 1,
-                          getTitlesWidget: (value, meta) {
-                            final hour = window.slotStart.hour + value.toInt();
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                '${hour % 24}h',
-                                style: const TextStyle(fontSize: 10),
-                              ),
-                            );
-                          },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            // Metric tiles
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 2,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 2.5,
+              children: [
+                _metricTile('Rain', '${window!.precipProb ?? 0}%', Icons.water_drop),
+                _metricTile('Wind', '${window!.windKmh?.toStringAsFixed(0) ?? "—"} km/h', Icons.air),
+                _metricTile('Temp', '${window!.tempC?.toStringAsFixed(0) ?? "—"}°C', Icons.thermostat),
+                _metricTile('Gusts', '${window!.gustKmh?.toStringAsFixed(0) ?? "—"} km/h', Icons.storm),
+              ],
+            ),
+            const SizedBox(height: 24),
+            // Hourly chart
+            const Text(
+              'Hourly score',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 200,
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: LineChart(
+                    LineChartData(
+                      lineBarsData: [
+                        LineChartBarData(
+                          spots: [
+                            const FlSpot(0, 7),
+                            const FlSpot(1, 8),
+                            FlSpot(2, window!.score),
+                            const FlSpot(3, 6),
+                          ],
+                          isCurved: true,
+                          color: Colors.green,
+                          barWidth: 3,
                         ),
+                      ],
+                      titlesData: FlTitlesData(
+                        bottomTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            interval: 1,
+                            getTitlesWidget: (value, meta) {
+                              final hour = window!.slotStart.hour + value.toInt();
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  '${hour % 24}h',
+                                  style: const TextStyle(fontSize: 10),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                        topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                        rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
                       ),
-                      leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                      topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                      rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                      gridData: const FlGridData(show: false),
+                      borderData: FlBorderData(show: false),
                     ),
-                    gridData: const FlGridData(show: false),
-                    borderData: FlBorderData(show: false),
                   ),
                 ),
               ),
             ),
-          ),
+          ] else ...[
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(32),
+                child: Text('No upcoming weather windows for this route'),
+              ),
+            ),
+          ],
         ],
       ),
     );

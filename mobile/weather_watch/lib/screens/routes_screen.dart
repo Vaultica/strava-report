@@ -103,15 +103,13 @@ class _RoutesScreenState extends State<RoutesScreen> {
                   ),
                   trailing: w != null
                       ? ScoreBadge(score: w.score, size: 40)
-                      : null,
-                  onTap: w != null
-                      ? () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => RouteDetailScreen(window: w, route: r),
-                            ),
-                          )
-                      : null,
+                      : const Icon(Icons.chevron_right, color: Colors.grey),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => RouteDetailScreen(window: w, route: r),
+                    ),
+                  ),
                 ),
               );
             },

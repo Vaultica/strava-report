@@ -58,10 +58,46 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Future<void> _toggleMock() async {
+    if (_isMock && _apiKey.isEmpty) {
+      final key = await _promptApiKey();
+      if (key == null || key.isEmpty) return;
+      _apiKey = key;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('api_key', key);
+    }
     final prefs = await SharedPreferences.getInstance();
     setState(() => _isMock = !_isMock);
     await prefs.setBool('is_mock', _isMock);
     _loadData();
+  }
+
+  Future<String?> _promptApiKey() async {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Enter API Key'),
+        content: TextField(
+          controller: controller,
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'API Key',
+            hintText: 'From Keychain: strava-report/weather-api-key',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadData() async {
