@@ -1,24 +1,27 @@
 // Routes screen — all routes with best upcoming window.
 
 import 'package:material_ui/material_ui.dart';
+import 'package:geolocator/geolocator.dart';
 import '../models.dart';
 import '../widgets/score_badge.dart';
 import 'route_detail_screen.dart';
 
 class RoutesScreen extends StatefulWidget {
   final List<RouteSummary> routes;
+  final Position? userPosition;
 
-  const RoutesScreen({super.key, required this.routes});
+  const RoutesScreen({super.key, required this.routes, this.userPosition});
 
   @override
   State<RoutesScreen> createState() => _RoutesScreenState();
 }
 
 class _RoutesScreenState extends State<RoutesScreen> {
-  String _distanceFilter = 'any'; // any, <50, 50-100, 100-150, >150
+  String _distanceFilter = 'any'; // any, near, <50, 50-100, 100-150, >150
 
   static const _filters = [
     (id: 'any', label: 'Any'),
+    (id: 'near', label: 'Near me'),
     (id: '<50', label: '<50km'),
     (id: '50-100', label: '50-100km'),
     (id: '100-150', label: '100-150km'),
@@ -26,7 +29,15 @@ class _RoutesScreenState extends State<RoutesScreen> {
   ];
 
   List<RouteSummary> _applyFilter(List<RouteSummary> routes) {
+    final pos = widget.userPosition;
     switch (_distanceFilter) {
+      case 'near':
+        if (pos == null) return routes;
+        final withDist = routes.where((r) => r.distanceFrom(pos.latitude, pos.longitude) != null).toList();
+        withDist.sort((a, b) =>
+          a.distanceFrom(pos.latitude, pos.longitude)!.compareTo(
+            b.distanceFrom(pos.latitude, pos.longitude)!));
+        return withDist;
       case '<50':
         return routes.where((r) => r.distanceKm < 50).toList();
       case '50-100':
@@ -38,6 +49,17 @@ class _RoutesScreenState extends State<RoutesScreen> {
       default:
         return routes;
     }
+  }
+
+  String _subtitle(RouteSummary r) {
+    final pos = widget.userPosition;
+    final distFromUser = pos != null ? r.distanceFrom(pos.latitude, pos.longitude) : null;
+    final distStr = distFromUser != null
+        ? ' · ${distFromUser.toStringAsFixed(0)}km away'
+        : '';
+    return '${r.distanceKm.toStringAsFixed(0)} km · ${r.typeLabel} · ${r.surfaceClass}'
+        '${r.bestWindow != null ? " · Best: ${r.bestWindow!.day} ${r.bestWindow!.timeRange}" : ""}'
+        '$distStr';
   }
 
   Widget _sourceBadge(String source) {
@@ -97,10 +119,7 @@ class _RoutesScreenState extends State<RoutesScreen> {
                 child: ListTile(
                   leading: _sourceBadge(r.source),
                   title: Text(r.routeName),
-                  subtitle: Text(
-                    '${r.distanceKm.toStringAsFixed(0)} km · ${r.typeLabel} · ${r.surfaceClass}'
-                    '${w != null ? " · Best: ${w.day} ${w.timeRange}" : ""}',
-                  ),
+                  subtitle: Text(_subtitle(r)),
                   trailing: w != null
                       ? ScoreBadge(score: w.score, size: 40)
                       : const Icon(Icons.chevron_right, color: Colors.grey),

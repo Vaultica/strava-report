@@ -2,6 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:geolocator/geolocator.dart';
 import 'api_client.dart';
 import 'models.dart';
 import 'mock_data.dart';
@@ -41,12 +42,31 @@ class _MainScreenState extends State<MainScreen> {
   List<RouteSummary> _routes = [];
   List<Alert> _alerts = [];
   bool _loading = false;
+  Position? _userPosition;
 
   @override
   void initState() {
     super.initState();
     _loadPrefs();
     _loadData();
+    _getLocation();
+  }
+
+  Future<void> _getLocation() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
+      final permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        final requested = await Geolocator.requestPermission();
+        if (requested == LocationPermission.denied) return;
+      }
+      if (permission == LocationPermission.deniedForever) return;
+      final position = await Geolocator.getCurrentPosition();
+      if (mounted) setState(() => _userPosition = position);
+    } catch (_) {
+      // Location unavailable — routes list will show all routes
+    }
   }
 
   Future<void> _loadPrefs() async {
@@ -148,7 +168,7 @@ class _MainScreenState extends State<MainScreen> {
         onToggleMock: _toggleMock,
         onRefresh: _loadData,
       ),
-      RoutesScreen(routes: _routes),
+      RoutesScreen(routes: _routes, userPosition: _userPosition),
       AlertsScreen(alerts: _alerts),
     ];
 

@@ -60,6 +60,7 @@ slot_agg AS (
 ),
 
 -- Compute score and flags
+-- v2: narrowed comfort zone (10-20C) and stronger cold penalty for winter discrimination
 scored AS (
   select
     *,
@@ -70,8 +71,8 @@ scored AS (
       - 0.10 * greatest(0, wind_kmh - 15)
       - 0.15 * greatest(0, gust_kmh - 30)
       - case
-          when temp_c < 8 then (8 - temp_c) * 0.5
-          when temp_c > 22 then (temp_c - 22) * 0.3
+          when temp_c < 10 then (10 - temp_c) * 0.8
+          when temp_c > 20 then (temp_c - 20) * 0.4
           else 0
         end
     as raw_score

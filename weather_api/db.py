@@ -111,6 +111,8 @@ def get_routes() -> list[dict]:
         r.external_url,
         r.distance_km,
         r.elevation_gain,
+        r.start_lat,
+        r.start_lng,
         r.type_label,
         r.surface_class,
         w.slot_start,

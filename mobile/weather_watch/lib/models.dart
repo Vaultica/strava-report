@@ -1,5 +1,7 @@
 // Data models matching the weather-api FastAPI responses.
 
+import 'dart:math' as math;
+
 class WeatherWindow {
   final String routeId;
   final String? routeName;
@@ -58,6 +60,8 @@ class RouteSummary {
   final String? externalUrl;
   final double distanceKm;
   final double? elevationGain;
+  final double? startLat;
+  final double? startLng;
   final String typeLabel;
   final String surfaceClass;
   final WeatherWindow? bestWindow;
@@ -69,6 +73,8 @@ class RouteSummary {
     this.externalUrl,
     required this.distanceKm,
     this.elevationGain,
+    this.startLat,
+    this.startLng,
     required this.typeLabel,
     required this.surfaceClass,
     this.bestWindow,
@@ -81,12 +87,27 @@ class RouteSummary {
         externalUrl: json['external_url'] as String?,
         distanceKm: (json['distance_km'] as num).toDouble(),
         elevationGain: (json['elevation_gain'] as num?)?.toDouble(),
+        startLat: (json['start_lat'] as num?)?.toDouble(),
+        startLng: (json['start_lng'] as num?)?.toDouble(),
         typeLabel: json['type_label'] as String,
         surfaceClass: json['surface_class'] as String,
         bestWindow: json['best_window'] != null
             ? WeatherWindow.fromJson(json['best_window'] as Map<String, dynamic>)
             : null,
       );
+
+  /// Haversine distance in km from a given lat/lng to this route's start.
+  double? distanceFrom(double lat, double lng) {
+    if (startLat == null || startLng == null) return null;
+    const r = 6371.0; // Earth radius km
+    final dLat = (startLat! - lat) * math.pi / 180;
+    final dLng = (startLng! - lng) * math.pi / 180;
+    final a = (dLat / 2) * (dLat / 2) +
+        (dLng / 2) * (dLng / 2) *
+        math.cos(lat * math.pi / 180) *
+        math.cos(startLat! * math.pi / 180);
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  }
 }
 
 class Alert {
