@@ -115,15 +115,22 @@ def get_routes() -> list[dict]:
         r.start_lng,
         r.type_label,
         r.surface_class,
-        w.slot_start,
-        w.slot_end,
-        w.score,
-        w.precip_prob,
-        w.precip_mm,
-        w.wind_kmh,
-        w.gust_kmh,
-        w.temp_c,
-        w.flags
+        IF(w.route_id IS NULL, NULL,
+          STRUCT(
+            w.route_id,
+            r.name as route_name,
+            CAST(DATE(w.slot_start) AS STRING) as day,
+            w.slot_start,
+            w.slot_end,
+            w.score,
+            w.precip_prob,
+            w.precip_mm,
+            w.wind_kmh,
+            w.gust_kmh,
+            w.temp_c,
+            w.flags
+          )
+        ) as best_window
     FROM `{PROJECT_ID}.{DATASET}.routes_features` r
     LEFT JOIN best_windows w
       ON w.route_id = r.route_key AND w.rn = 1
