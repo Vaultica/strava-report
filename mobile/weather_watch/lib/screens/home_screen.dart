@@ -43,8 +43,8 @@ class _HomeScreenState extends State<HomeScreen> {
           return w.slotStart.isBefore(target) && w.slotEnd.isAfter(now);
         case 'tomorrow':
           final tomorrow = DateTime(now.year, now.month, now.day + 1);
-          return w.slotStart.isAfter(tomorrow.subtract(const Duration(days: 1))) &&
-              w.slotStart.isBefore(tomorrow.add(const Duration(days: 1)));
+          final dayAfter = tomorrow.add(const Duration(days: 1));
+          return !w.slotStart.isBefore(tomorrow) && w.slotStart.isBefore(dayAfter);
         case 'date':
           if (_pickedDate == null) return true;
           return w.day == '${_pickedDate!.year}-${_pickedDate!.month.toString().padLeft(2, '0')}-${_pickedDate!.day.toString().padLeft(2, '0')}';

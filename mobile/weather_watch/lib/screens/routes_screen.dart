@@ -17,11 +17,11 @@ class RoutesScreen extends StatefulWidget {
 }
 
 class _RoutesScreenState extends State<RoutesScreen> {
-  String _distanceFilter = 'any'; // any, near, <50, 50-100, 100-150, >150
+  String _distanceFilter = 'any'; // any, <50, 50-100, 100-150, >150
+  bool _nearMeOnly = false;
 
   static const _filters = [
     (id: 'any', label: 'Any'),
-    (id: 'near', label: 'Near me'),
     (id: '<50', label: '<50km'),
     (id: '50-100', label: '50-100km'),
     (id: '100-150', label: '100-150km'),
@@ -30,24 +30,24 @@ class _RoutesScreenState extends State<RoutesScreen> {
 
   List<RouteSummary> _applyFilter(List<RouteSummary> routes) {
     final pos = widget.userPosition;
+    var filtered = routes;
+    if (_nearMeOnly && pos != null) {
+      filtered = routes.where((r) => r.distanceFrom(pos.latitude, pos.longitude) != null).toList();
+      filtered.sort((a, b) =>
+        a.distanceFrom(pos.latitude, pos.longitude)!.compareTo(
+          b.distanceFrom(pos.latitude, pos.longitude)!));
+    }
     switch (_distanceFilter) {
-      case 'near':
-        if (pos == null) return routes;
-        final withDist = routes.where((r) => r.distanceFrom(pos.latitude, pos.longitude) != null).toList();
-        withDist.sort((a, b) =>
-          a.distanceFrom(pos.latitude, pos.longitude)!.compareTo(
-            b.distanceFrom(pos.latitude, pos.longitude)!));
-        return withDist;
       case '<50':
-        return routes.where((r) => r.distanceKm < 50).toList();
+        return filtered.where((r) => r.distanceKm < 50).toList();
       case '50-100':
-        return routes.where((r) => r.distanceKm >= 50 && r.distanceKm < 100).toList();
+        return filtered.where((r) => r.distanceKm >= 50 && r.distanceKm < 100).toList();
       case '100-150':
-        return routes.where((r) => r.distanceKm >= 100 && r.distanceKm < 150).toList();
+        return filtered.where((r) => r.distanceKm >= 100 && r.distanceKm < 150).toList();
       case '>150':
-        return routes.where((r) => r.distanceKm >= 150).toList();
+        return filtered.where((r) => r.distanceKm >= 150).toList();
       default:
-        return routes;
+        return filtered;
     }
   }
 
@@ -88,6 +88,20 @@ class _RoutesScreenState extends State<RoutesScreen> {
     }
     return Column(
       children: [
+        // Near me toggle
+        if (widget.userPosition != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Row(
+              children: [
+                const Text('Near me only'),
+                Switch(
+                  value: _nearMeOnly,
+                  onChanged: (v) => setState(() => _nearMeOnly = v),
+                ),
+              ],
+            ),
+          ),
         // Distance filter chips
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
