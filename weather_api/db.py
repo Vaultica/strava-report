@@ -30,7 +30,7 @@ def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> 
     SELECT
         w.route_id,
         r.name as route_name,
-        DATE(w.slot_start) as day,
+        CAST(DATE(w.slot_start) AS STRING) as day,
         w.slot_start,
         w.slot_end,
         w.score,
@@ -62,7 +62,7 @@ def get_route_windows(route_id: str, day: str = None) -> list[dict]:
     SELECT
         w.route_id,
         r.name as route_name,
-        DATE(w.slot_start) as day,
+        CAST(DATE(w.slot_start) AS STRING) as day,
         w.slot_start,
         w.slot_end,
         w.score,
