@@ -1,0 +1,205 @@
+// Weather Window Watch — app entry point.
+
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:geolocator/geolocator.dart';
+import 'api_client.dart';
+import 'models.dart';
+import 'mock_data.dart';
+import 'screens/home_screen.dart';
+import 'screens/routes_screen.dart';
+import 'screens/alerts_screen.dart';
+
+void main() => runApp(const WeatherWatchApp());
+
+class WeatherWatchApp extends StatelessWidget {
+  const WeatherWatchApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Weather Window Watch',
+      theme: ThemeData(colorScheme: .fromSeed(seedColor: Colors.green)),
+      home: const MainScreen(),
+    );
+  }
+}
+
+class MainScreen extends StatefulWidget {
+  const MainScreen({super.key});
+
+  @override
+  State<MainScreen> createState() => _MainScreenState();
+}
+
+class _MainScreenState extends State<MainScreen> {
+  int _index = 0;
+  bool _isMock = true;
+  String _apiKey = '';
+  final String _baseUrl = 'https://weather-api-759946514926.europe-west2.run.app';
+
+  List<WeatherWindow> _windows = [];
+  List<RouteSummary> _routes = [];
+  List<Alert> _alerts = [];
+  bool _loading = false;
+  Position? _userPosition;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPrefs();
+    _loadData();
+    _getLocation();
+  }
+
+  Future<void> _getLocation() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
+      final permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        final requested = await Geolocator.requestPermission();
+        if (requested == LocationPermission.denied) return;
+      }
+      if (permission == LocationPermission.deniedForever) return;
+      final position = await Geolocator.getCurrentPosition();
+      if (mounted) setState(() => _userPosition = position);
+    } catch (_) {
+      // Location unavailable — routes list will show all routes
+    }
+  }
+
+  Future<void> _loadPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      _isMock = prefs.getBool('is_mock') ?? true;
+      _apiKey = prefs.getString('api_key') ?? '';
+    });
+  }
+
+  Future<void> _toggleMock() async {
+    if (_isMock && _apiKey.isEmpty) {
+      final key = await _promptApiKey();
+      if (key == null || key.isEmpty) return;
+      _apiKey = key;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('api_key', key);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    setState(() => _isMock = !_isMock);
+    await prefs.setBool('is_mock', _isMock);
+    _loadData();
+  }
+
+  Future<String?> _promptApiKey() async {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Enter API Key'),
+        content: TextField(
+          controller: controller,
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'API Key',
+            hintText: 'From Keychain: strava-report/weather-api-key',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _loadData() async {
+    setState(() => _loading = true);
+    if (_isMock) {
+      setState(() {
+        _windows = mockWindows;
+        _routes = mockRoutes;
+        _alerts = mockAlerts;
+        _loading = false;
+      });
+      return;
+    }
+    if (_apiKey.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
+    try {
+      final api = ApiClient(baseUrl: _baseUrl, apiKey: _apiKey);
+      final results = await Future.wait([
+        api.getWindows(),
+        api.getRoutes(),
+        api.getAlerts(),
+      ]);
+      setState(() {
+        _windows = results[0] as List<WeatherWindow>;
+        _routes = results[1] as List<RouteSummary>;
+        _alerts = results[2] as List<Alert>;
+        _loading = false;
+      });
+    } catch (e) {
+      setState(() => _loading = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screens = [
+      HomeScreen(
+        windows: _windows,
+        routes: _routes,
+        userPosition: _userPosition,
+        isMock: _isMock,
+        onToggleMock: _toggleMock,
+        onRefresh: _loadData,
+      ),
+      RoutesScreen(routes: _routes, userPosition: _userPosition),
+      AlertsScreen(alerts: _alerts),
+    ];
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Weather Window Watch'),
+        actions: [
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+        ],
+      ),
+      body: _loading && _windows.isEmpty
+          ? const Center(child: CircularProgressIndicator())
+          : screens[_index],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.calendar_today), label: 'This Week'),
+          NavigationDestination(icon: Icon(Icons.route), label: 'Routes'),
+          NavigationDestination(icon: Icon(Icons.notifications), label: 'Alerts'),
+        ],
+      ),
+    );
+  }
+}

@@ -26,9 +26,10 @@ def health():
 def windows(
     days: int = Query(7, ge=1, le=7),
     min_score: float = Query(0, ge=0, le=10),
+    start_hour: int = Query(None, ge=0, le=23),
     _: str = Depends(verify_api_key),
 ):
-    return get_windows(days=days, min_score=min_score)
+    return get_windows(days=days, min_score=min_score, start_hour=start_hour)
 
 
 @app.get('/routes/{route_id}/windows', response_model=list[WeatherWindow])
