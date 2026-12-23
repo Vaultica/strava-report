@@ -1,0 +1,148 @@
+// Weather Window Watch — app entry point.
+
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'api_client.dart';
+import 'models.dart';
+import 'mock_data.dart';
+import 'screens/home_screen.dart';
+import 'screens/routes_screen.dart';
+import 'screens/alerts_screen.dart';
+
+void main() => runApp(const WeatherWatchApp());
+
+class WeatherWatchApp extends StatelessWidget {
+  const WeatherWatchApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Weather Window Watch',
+      theme: ThemeData(colorScheme: .fromSeed(seedColor: Colors.green)),
+      home: const MainScreen(),
+    );
+  }
+}
+
+class MainScreen extends StatefulWidget {
+  const MainScreen({super.key});
+
+  @override
+  State<MainScreen> createState() => _MainScreenState();
+}
+
+class _MainScreenState extends State<MainScreen> {
+  int _index = 0;
+  bool _isMock = true;
+  String _apiKey = '';
+  final String _baseUrl = 'https://weather-api-759946514926.europe-west2.run.app';
+
+  List<WeatherWindow> _windows = [];
+  List<RouteSummary> _routes = [];
+  List<Alert> _alerts = [];
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPrefs();
+    _loadData();
+  }
+
+  Future<void> _loadPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      _isMock = prefs.getBool('is_mock') ?? true;
+      _apiKey = prefs.getString('api_key') ?? '';
+    });
+  }
+
+  Future<void> _toggleMock() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() => _isMock = !_isMock);
+    await prefs.setBool('is_mock', _isMock);
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    setState(() => _loading = true);
+    if (_isMock) {
+      setState(() {
+        _windows = mockWindows;
+        _routes = mockRoutes;
+        _alerts = mockAlerts;
+        _loading = false;
+      });
+      return;
+    }
+    if (_apiKey.isEmpty) {
+      setState(() => _loading = false);
+      return;
+    }
+    try {
+      final api = ApiClient(baseUrl: _baseUrl, apiKey: _apiKey);
+      final results = await Future.wait([
+        api.getWindows(),
+        api.getRoutes(),
+        api.getAlerts(),
+      ]);
+      setState(() {
+        _windows = results[0] as List<WeatherWindow>;
+        _routes = results[1] as List<RouteSummary>;
+        _alerts = results[2] as List<Alert>;
+        _loading = false;
+      });
+    } catch (e) {
+      setState(() => _loading = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screens = [
+      HomeScreen(
+        windows: _windows,
+        routes: _routes,
+        isMock: _isMock,
+        onToggleMock: _toggleMock,
+        onRefresh: _loadData,
+      ),
+      RoutesScreen(routes: _routes),
+      AlertsScreen(alerts: _alerts),
+    ];
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Weather Window Watch'),
+        actions: [
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+        ],
+      ),
+      body: _loading && _windows.isEmpty
+          ? const Center(child: CircularProgressIndicator())
+          : screens[_index],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.calendar_today), label: 'This Week'),
+          NavigationDestination(icon: Icon(Icons.route), label: 'Routes'),
+          NavigationDestination(icon: Icon(Icons.notifications), label: 'Alerts'),
+        ],
+      ),
+    );
+  }
+}

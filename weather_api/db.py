@@ -23,8 +23,9 @@ def query(sql: str) -> list[dict]:
     return [dict(row) for row in job.result()]
 
 
-def get_windows(days: int = 7, min_score: float = 0) -> list[dict]:
+def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> list[dict]:
     """Best window per route per day, sorted by score."""
+    hour_filter = f"AND EXTRACT(HOUR FROM w.slot_start) = {start_hour}" if start_hour is not None else ""
     sql = f"""
     SELECT
         w.route_id,
@@ -44,6 +45,7 @@ def get_windows(days: int = 7, min_score: float = 0) -> list[dict]:
       ON r.route_key = w.route_id
     WHERE w.slot_start >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {days} DAY)
       AND w.score >= {min_score}
+      {hour_filter}
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY w.route_id, DATE(w.slot_start)
       ORDER BY w.score DESC
@@ -106,7 +108,9 @@ def get_routes() -> list[dict]:
         r.route_key as route_id,
         r.name as route_name,
         r.source,
+        r.external_url,
         r.distance_km,
+        r.elevation_gain,
         r.type_label,
         r.surface_class,
         w.slot_start,
