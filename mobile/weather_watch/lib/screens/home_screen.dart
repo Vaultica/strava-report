@@ -31,29 +31,51 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   String _timeFilter = 'now'; // now, +2h, +6h, tomorrow, date
   DateTime? _pickedDate;
+  bool _nearMeOnly = false;
 
   List<WeatherWindow> _filterWindows() {
     final now = DateTime.now();
+    final pos = widget.userPosition;
     return widget.windows.where((w) {
+      // Time filter
+      bool timeMatch;
       switch (_timeFilter) {
         case 'now':
-          return w.slotEnd.isAfter(now);
+          timeMatch = w.slotEnd.isAfter(now);
+          break;
         case '+2h':
           final target = now.add(const Duration(hours: 2));
-          return w.slotStart.isBefore(target) && w.slotEnd.isAfter(now);
+          timeMatch = w.slotStart.isBefore(target) && w.slotEnd.isAfter(now);
+          break;
         case '+6h':
           final target = now.add(const Duration(hours: 6));
-          return w.slotStart.isBefore(target) && w.slotEnd.isAfter(now);
+          timeMatch = w.slotStart.isBefore(target) && w.slotEnd.isAfter(now);
+          break;
         case 'tomorrow':
           final tomorrow = DateTime(now.year, now.month, now.day + 1);
           final dayAfter = tomorrow.add(const Duration(days: 1));
-          return !w.slotStart.isBefore(tomorrow) && w.slotStart.isBefore(dayAfter);
+          timeMatch = !w.slotStart.isBefore(tomorrow) && w.slotStart.isBefore(dayAfter);
+          break;
         case 'date':
-          if (_pickedDate == null) return true;
-          return w.day == '${_pickedDate!.year}-${_pickedDate!.month.toString().padLeft(2, '0')}-${_pickedDate!.day.toString().padLeft(2, '0')}';
+          if (_pickedDate == null) {
+            timeMatch = true;
+          } else {
+            timeMatch = w.day == '${_pickedDate!.year}-${_pickedDate!.month.toString().padLeft(2, '0')}-${_pickedDate!.day.toString().padLeft(2, '0')}';
+          }
+          break;
         default:
-          return true;
+          timeMatch = true;
       }
+      if (!timeMatch) return false;
+
+      // Near me filter
+      if (_nearMeOnly && pos != null) {
+        final route = _findRoute(w.routeId);
+        if (route == null) return false;
+        final dist = route.distanceFrom(pos.latitude, pos.longitude);
+        if (dist == null || dist > 200) return false; // within 200km
+      }
+      return true;
     }).toList();
   }
 
@@ -159,7 +181,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
-          // Time filter chips
+          // Time filter chips + Near me toggle
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: SingleChildScrollView(
@@ -192,6 +214,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       onSelected: (_) => _pickDate(),
                     ),
                   ),
+                  if (widget.userPosition != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: FilterChip(
+                        label: const Text('Near me'),
+                        selected: _nearMeOnly,
+                        onSelected: (v) => setState(() => _nearMeOnly = v),
+                      ),
+                    ),
                 ],
               ),
             ),
