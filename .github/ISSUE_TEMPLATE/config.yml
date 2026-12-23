@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Chat with me
+    url: https://github.com/Vaultica/strava-report/pull/49
+    about: Discuss the iOS app in the Phase 2 PR
