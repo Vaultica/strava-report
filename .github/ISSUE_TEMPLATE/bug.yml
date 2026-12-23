@@ -1,55 +1,55 @@
 name: Bug report
- description: Something is broken
- title: "[Bug] "
- labels: ["bug", "ios-app"]
- body:
-   - type: markdown
-     attributes:
-       value: |
-         Thanks for reporting! Keep it short — one issue per bug.
-   - type: textarea
-     id: what
-     attributes:
-       label: What happened?
-       description: The bug in one or two sentences.
-       placeholder: e.g. "Distance shows 0 km for all routes"
-     validations:
-       required: true
-   - type: textarea
-     id: steps
-     attributes:
-       label: Steps to reproduce
-       description: |
-         1. Open app
-         2. Tap X
-         3. See Y
-       placeholder: |
-         1.
-         2.
-         3.
-     validations:
-       required: true
-   - type: textarea
-     id: expected
-     attributes:
-       label: Expected behavior
-       placeholder: e.g. "Distance should show the actual route distance"
-     validations:
-       required: true
-   - type: dropdown
-     id: device
-     attributes:
-       label: Device
-       options:
-         - iPhone 15 (physical)
-         - iPhone 18 Pro (simulator)
-         - Both
-         - Other
-   - type: checkboxes
-     id: context
-     attributes:
-       label: Context
-       options:
-         - label: Live API mode
-         - label: Mock data mode
-         - label: Location permission granted
+description: Something is broken
+title: "[Bug] "
+labels: ["bug", "ios-app"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Keep it short — one issue per bug.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: The bug in one or two sentences.
+      placeholder: e.g. "Distance shows 0 km for all routes"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: |
+        1. Open app
+        2. Tap X
+        3. See Y
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      placeholder: e.g. "Distance should show the actual route distance"
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Device
+      options:
+        - iPhone 15 (physical)
+        - iPhone 18 Pro (simulator)
+        - Both
+        - Other
+  - type: checkboxes
+    id: context
+    attributes:
+      label: Context
+      options:
+        - label: Live API mode
+        - label: Mock data mode
+        - label: Location permission granted

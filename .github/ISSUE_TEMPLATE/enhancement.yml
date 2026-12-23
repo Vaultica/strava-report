@@ -1,40 +1,40 @@
 name: Enhancement
- description: An idea for a new feature or improvement
- title: "[Enhancement] "
- labels: ["enhancement", "ios-app"]
- body:
-   - type: markdown
-     attributes:
-       value: |
-         Thanks for the idea! One enhancement per issue.
-   - type: textarea
-     id: what
-     attributes:
-       label: What would you like?
-       description: The feature or improvement in one or two sentences.
-       placeholder: e.g. "Add a favorite routes section"
-     validations:
-       required: true
-   - type: textarea
-     id: why
-     attributes:
-       label: Why?
-       description: What problem does this solve for you?
-       placeholder: e.g. "I frequently check the same 3 routes"
-   - type: dropdown
-     id: priority
-     attributes:
-       label: Priority
-       options:
-         - Must have
-         - Nice to have
-         - Someday
-   - type: dropdown
-     id: device
-     attributes:
-       label: Device
-       options:
-         - iPhone 15 (physical)
-         - iPhone 18 Pro (simulator)
-         - Both
-         - Doesn't matter
+description: An idea for a new feature or improvement
+title: "[Enhancement] "
+labels: ["enhancement", "ios-app"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! One enhancement per issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+      description: The feature or improvement in one or two sentences.
+      placeholder: e.g. "Add a favorite routes section"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?
+      description: What problem does this solve for you?
+      placeholder: e.g. "I frequently check the same 3 routes"
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - Must have
+        - Nice to have
+        - Someday
+  - type: dropdown
+    id: device
+    attributes:
+      label: Device
+      options:
+        - iPhone 15 (physical)
+        - iPhone 18 Pro (simulator)
+        - Both
+        - Doesn't matter
