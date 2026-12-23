@@ -1,6 +1,7 @@
 // Home screen — "This Week": hero card + window cards grouped by day.
 
 import 'package:material_ui/material_ui.dart';
+import 'package:geolocator/geolocator.dart';
 import '../models.dart';
 import '../widgets/window_card.dart';
 import 'route_detail_screen.dart';
@@ -8,6 +9,7 @@ import 'route_detail_screen.dart';
 class HomeScreen extends StatefulWidget {
   final List<WeatherWindow> windows;
   final List<RouteSummary> routes;
+  final Position? userPosition;
   final bool isMock;
   final VoidCallback onToggleMock;
   final Future<void> Function() onRefresh;
@@ -16,6 +18,7 @@ class HomeScreen extends StatefulWidget {
     super.key,
     required this.windows,
     required this.routes,
+    this.userPosition,
     required this.isMock,
     required this.onToggleMock,
     required this.onRefresh,
@@ -69,6 +72,22 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  RouteSummary? _findRoute(String routeId) {
+    try {
+      return widget.routes.firstWhere((r) => r.routeId == routeId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  double? _distanceFromUser(WeatherWindow w) {
+    final pos = widget.userPosition;
+    if (pos == null) return null;
+    final route = _findRoute(w.routeId);
+    if (route == null) return null;
+    return route.distanceFrom(pos.latitude, pos.longitude);
+  }
+
   @override
   Widget build(BuildContext context) {
     final windows = _filterWindows();
@@ -77,24 +96,27 @@ class _HomeScreenState extends State<HomeScreen> {
       return Center(child: Text('No windows found'));
     }
 
-    // Group by day
+    // Group by day, sort by distance within each day
     final byDay = <String, List<WeatherWindow>>{};
     for (final w in windows) {
       byDay.putIfAbsent(w.day, () => []).add(w);
     }
     final days = byDay.keys.toList()..sort();
 
-    // Best window of the week
-    final best = windows.reduce((a, b) => a.score > b.score ? a : b);
-
-    // Look up route metadata for detail screen
-    RouteSummary? findRoute(String routeId) {
-      try {
-        return widget.routes.firstWhere((r) => r.routeId == routeId);
-      } catch (_) {
-        return null;
-      }
+    // Sort each day's windows by distance (near first), then by score
+    for (final day in days) {
+      byDay[day]!.sort((a, b) {
+        final da = _distanceFromUser(a);
+        final db = _distanceFromUser(b);
+        if (da != null && db != null) return da.compareTo(db);
+        if (da != null) return -1;
+        if (db != null) return 1;
+        return b.score.compareTo(a.score);
+      });
     }
+
+    // Best window of the week (highest score)
+    final best = windows.reduce((a, b) => a.score > b.score ? a : b);
 
     return RefreshIndicator(
       onRefresh: widget.onRefresh,
@@ -198,12 +220,13 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             ...byDay[day]!.map((w) => WindowCard(
                   window: w,
+                  distanceKm: _distanceFromUser(w),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => RouteDetailScreen(
                         window: w,
-                        route: findRoute(w.routeId),
+                        route: _findRoute(w.routeId),
                       ),
                     ),
                   ),

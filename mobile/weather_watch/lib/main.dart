@@ -164,6 +164,7 @@ class _MainScreenState extends State<MainScreen> {
       HomeScreen(
         windows: _windows,
         routes: _routes,
+        userPosition: _userPosition,
         isMock: _isMock,
         onToggleMock: _toggleMock,
         onRefresh: _loadData,

@@ -6,9 +6,10 @@ import 'score_badge.dart';
 
 class WindowCard extends StatelessWidget {
   final WeatherWindow window;
+  final double? distanceKm;
   final VoidCallback? onTap;
 
-  const WindowCard({super.key, required this.window, this.onTap});
+  const WindowCard({super.key, required this.window, this.distanceKm, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +37,8 @@ class WindowCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${window.day} · ${window.timeRange}',
+                      '${window.day} · ${window.timeRange}'
+                      '${distanceKm != null ? " · ${distanceKm!.toStringAsFixed(0)}km away" : ""}',
                       style: TextStyle(color: Colors.grey[600]),
                     ),
                     if (window.flags.isNotEmpty) ...[
