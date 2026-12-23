@@ -214,15 +214,24 @@ class _HomeScreenState extends State<HomeScreen> {
                       onSelected: (_) => _pickDate(),
                     ),
                   ),
-                  if (widget.userPosition != null)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: FilterChip(
-                        label: const Text('Near me'),
-                        selected: _nearMeOnly,
-                        onSelected: (v) => setState(() => _nearMeOnly = v),
-                      ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: FilterChip(
+                      label: const Text('Near me'),
+                      selected: _nearMeOnly,
+                      onSelected: (v) {
+                        if (widget.userPosition == null && v) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Location not available. Check simulator location settings.'),
+                            ),
+                          );
+                          return;
+                        }
+                        setState(() => _nearMeOnly = v);
+                      },
                     ),
+                  ),
                 ],
               ),
             ),
