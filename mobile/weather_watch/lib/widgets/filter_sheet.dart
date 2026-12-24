@@ -67,8 +67,12 @@ class _FilterSheetState extends State<FilterSheet> {
                   label: Text(o.label),
                   selected: selected,
                   onSelected: (_) => setState(() {
-                    _state = _state.copyWith(
+                    _state = FilterState(
                       distanceRange: o.id.isEmpty ? null : o.id,
+                      timeFilter: _state.timeFilter,
+                      nearMeOnly: _state.nearMeOnly,
+                      surface: _state.surface,
+                      maxElevation: _state.maxElevation,
                     );
                   }),
                 );
@@ -85,8 +89,12 @@ class _FilterSheetState extends State<FilterSheet> {
                   label: Text(o.label),
                   selected: selected,
                   onSelected: (_) => setState(() {
-                    _state = _state.copyWith(
+                    _state = FilterState(
+                      distanceRange: _state.distanceRange,
+                      timeFilter: _state.timeFilter,
+                      nearMeOnly: _state.nearMeOnly,
                       surface: o.id.isEmpty ? null : o.id,
+                      maxElevation: _state.maxElevation,
                     );
                   }),
                 );
@@ -103,7 +111,11 @@ class _FilterSheetState extends State<FilterSheet> {
                   label: Text(o.label),
                   selected: selected,
                   onSelected: (_) => setState(() {
-                    _state = _state.copyWith(
+                    _state = FilterState(
+                      distanceRange: _state.distanceRange,
+                      timeFilter: _state.timeFilter,
+                      nearMeOnly: _state.nearMeOnly,
+                      surface: _state.surface,
                       maxElevation: o.id.isEmpty ? null : double.tryParse(o.id),
                     );
                   }),
