@@ -118,22 +118,24 @@ class _HomeScreenState extends State<HomeScreen> {
       return Center(child: Text('No windows found'));
     }
 
-    // Group by day, sort by distance within each day
+    // Group by day
     final byDay = <String, List<WeatherWindow>>{};
     for (final w in windows) {
       byDay.putIfAbsent(w.day, () => []).add(w);
     }
     final days = byDay.keys.toList()..sort();
 
-    // Sort each day's windows by distance (near first), then by score
+    // Sort each day's windows by score (highest first), then by distance (near first)
     for (final day in days) {
       byDay[day]!.sort((a, b) {
+        final scoreCompare = b.score.compareTo(a.score);
+        if (scoreCompare != 0) return scoreCompare;
         final da = _distanceFromUser(a);
         final db = _distanceFromUser(b);
         if (da != null && db != null) return da.compareTo(db);
         if (da != null) return -1;
         if (db != null) return 1;
-        return b.score.compareTo(a.score);
+        return 0;
       });
     }
 
@@ -148,36 +150,48 @@ class _HomeScreenState extends State<HomeScreen> {
           Card(
             margin: const EdgeInsets.all(16),
             color: Colors.green.withValues(alpha: 0.1),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Best window this week',
-                    style: TextStyle(fontSize: 14, color: Colors.grey),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => RouteDetailScreen(
+                    window: best,
+                    route: _findRoute(best.routeId),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    best.routeName ?? best.routeId,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Best window this week',
+                      style: TextStyle(fontSize: 14, color: Colors.grey),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${best.day} · ${best.timeRange} · Score ${best.score.toStringAsFixed(1)}',
-                    style: TextStyle(color: Colors.grey[700]),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    best.flags.isEmpty
-                        ? 'Good conditions'
-                        : best.flags.join(' · '),
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Text(
+                      best.routeName ?? best.routeId,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${best.day} · ${best.timeRange} · Score ${best.score.toStringAsFixed(1)}',
+                      style: TextStyle(color: Colors.grey[700]),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      best.flags.isEmpty
+                          ? 'Good conditions'
+                          : best.flags.join(' · '),
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
