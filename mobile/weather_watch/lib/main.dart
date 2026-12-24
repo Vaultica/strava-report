@@ -10,6 +10,7 @@ import 'mock_data.dart';
 import 'screens/home_screen.dart';
 import 'screens/alerts_screen.dart';
 import 'widgets/filter_sheet.dart';
+import 'widgets/www_logo.dart';
 
 void main() => runApp(const WeatherWatchApp());
 
@@ -201,11 +202,7 @@ class _MainScreenState extends State<MainScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Image.asset(
-              'assets/icons/app_icon.png',
-              width: 28,
-              height: 28,
-            ),
+            const WWWLogo(size: 28),
             const SizedBox(width: 8),
             const Text('Weather Window Watch'),
           ],
