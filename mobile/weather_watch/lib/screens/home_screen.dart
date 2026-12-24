@@ -10,8 +10,6 @@ class HomeScreen extends StatefulWidget {
   final List<WeatherWindow> windows;
   final List<RouteSummary> routes;
   final Position? userPosition;
-  final bool isMock;
-  final VoidCallback onToggleMock;
   final Future<void> Function() onRefresh;
 
   const HomeScreen({
@@ -19,8 +17,6 @@ class HomeScreen extends StatefulWidget {
     required this.windows,
     required this.routes,
     this.userPosition,
-    required this.isMock,
-    required this.onToggleMock,
     required this.onRefresh,
   });
 
@@ -248,16 +244,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
               ),
-            ),
-          ),
-          // Mock toggle
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                const Text('Mock data'),
-                Switch(value: widget.isMock, onChanged: (_) => widget.onToggleMock()),
-              ],
             ),
           ),
           // Windows grouped by day
