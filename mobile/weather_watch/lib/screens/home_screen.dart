@@ -184,6 +184,17 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Widget _heroMetric(IconData icon, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: Colors.grey[600]),
+        const SizedBox(width: 2),
+        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+      ],
+    );
+  }
+
   String _relativeDayLabel(String day) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -242,11 +253,13 @@ class _HomeScreenState extends State<HomeScreen> {
           // Hero carousel — top 3 routes
           if (top3.isNotEmpty)
             SizedBox(
-              height: 200,
+              height: 240,
               child: PageView.builder(
                 itemCount: top3.length,
                 itemBuilder: (context, index) {
                   final w = top3[index];
+                  final route = _findRoute(w.routeId);
+                  final distFromUser = _distanceFromUser(w);
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     child: Card(
@@ -258,7 +271,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           MaterialPageRoute(
                             builder: (_) => RouteDetailScreen(
                               window: w,
-                              route: _findRoute(w.routeId),
+                              route: route,
                             ),
                           ),
                         ),
@@ -292,6 +305,21 @@ class _HomeScreenState extends State<HomeScreen> {
                                       '${_relativeDayLabel(w.day)} · ${w.timeRange}',
                                       style: TextStyle(color: Colors.grey[700]),
                                     ),
+                                    const SizedBox(height: 8),
+                                    // Route metrics
+                                    if (route != null)
+                                      Wrap(
+                                        spacing: 12,
+                                        runSpacing: 4,
+                                        children: [
+                                          _heroMetric(Icons.route, '${route.distanceKm.toStringAsFixed(0)}km'),
+                                          if (route.elevationGain != null)
+                                            _heroMetric(Icons.terrain, '${route.elevationGain!.toStringAsFixed(0)}m'),
+                                          _heroMetric(Icons.layers, route.surfaceClass),
+                                          if (distFromUser != null)
+                                            _heroMetric(Icons.near_me, '${distFromUser.toStringAsFixed(0)}km away'),
+                                        ],
+                                      ),
                                     const SizedBox(height: 8),
                                     Wrap(
                                       spacing: 4,
