@@ -1,5 +1,6 @@
 // Weather Window Watch — app entry point.
 
+import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:geolocator/geolocator.dart';
@@ -7,8 +8,8 @@ import 'api_client.dart';
 import 'models.dart';
 import 'mock_data.dart';
 import 'screens/home_screen.dart';
-import 'screens/routes_screen.dart';
 import 'screens/alerts_screen.dart';
+import 'widgets/filter_sheet.dart';
 
 void main() => runApp(const WeatherWatchApp());
 
@@ -35,6 +36,7 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   int _index = 0;
   String _apiKey = '';
+  FilterState _filters = const FilterState();
   final String _baseUrl = 'https://weather-api-759946514926.europe-west2.run.app';
 
   // Build-time flag: flutter run --dart-define=USE_MOCK=true
@@ -78,6 +80,10 @@ class _MainScreenState extends State<MainScreen> {
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     _apiKey = prefs.getString('api_key') ?? '';
+    final filtersJson = prefs.getString('filters');
+    if (filtersJson != null) {
+      _filters = FilterState.fromJson(jsonDecode(filtersJson));
+    }
     // Prompt for API key on first launch if not in mock mode
     if (!_useMock && _apiKey.isEmpty && mounted) {
       final key = await _promptApiKey();
@@ -86,6 +92,22 @@ class _MainScreenState extends State<MainScreen> {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('api_key', key);
       }
+    }
+  }
+
+  Future<void> _saveFilters() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('filters', jsonEncode(_filters.toJson()));
+  }
+
+  Future<void> _openFilterSheet() async {
+    final result = await showModalBottomSheet<FilterState>(
+      context: context,
+      builder: (_) => FilterSheet(initial: _filters),
+    );
+    if (result != null) {
+      setState(() => _filters = result);
+      await _saveFilters();
     }
   }
 
@@ -163,9 +185,14 @@ class _MainScreenState extends State<MainScreen> {
         windows: _windows,
         routes: _routes,
         userPosition: _userPosition,
+        filters: _filters,
+        onFiltersChanged: (f) => setState(() {
+          _filters = f;
+          _saveFilters();
+        }),
+        onOpenFilterSheet: _openFilterSheet,
         onRefresh: _loadData,
       ),
-      RoutesScreen(routes: _routes, userPosition: _userPosition),
       AlertsScreen(alerts: _alerts),
     ];
 
@@ -184,6 +211,11 @@ class _MainScreenState extends State<MainScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.filter_list),
+            onPressed: _openFilterSheet,
+            tooltip: 'Filters',
+          ),
           if (_loading)
             const Padding(
               padding: EdgeInsets.all(16),
@@ -203,7 +235,6 @@ class _MainScreenState extends State<MainScreen> {
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.calendar_today), label: 'This Week'),
-          NavigationDestination(icon: Icon(Icons.route), label: 'Routes'),
           NavigationDestination(icon: Icon(Icons.notifications), label: 'Alerts'),
         ],
       ),

@@ -141,3 +141,53 @@ class Alert {
             : null,
       );
 }
+
+/// Filter criteria for routes/windows. Persisted via SharedPreferences.
+class FilterState {
+  final String? distanceRange; // null=any, '<50', '50-100', '100-150', '>150'
+  final String timeFilter; // 'now', '+2h', '+6h', 'tomorrow', 'date'
+  final bool nearMeOnly;
+  final String? surface; // null=any, 'paved', 'gravel', 'mixed'
+  final double? maxElevation; // null=any
+
+  const FilterState({
+    this.distanceRange,
+    this.timeFilter = 'now',
+    this.nearMeOnly = false,
+    this.surface,
+    this.maxElevation,
+  });
+
+  FilterState copyWith({
+    String? distanceRange,
+    String? timeFilter,
+    bool? nearMeOnly,
+    String? surface,
+    double? maxElevation,
+  }) {
+    return FilterState(
+      distanceRange: distanceRange ?? this.distanceRange,
+      timeFilter: timeFilter ?? this.timeFilter,
+      nearMeOnly: nearMeOnly ?? this.nearMeOnly,
+      surface: surface ?? this.surface,
+      maxElevation: maxElevation ?? this.maxElevation,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'distanceRange': distanceRange,
+        'timeFilter': timeFilter,
+        'nearMeOnly': nearMeOnly,
+        'surface': surface,
+        'maxElevation': maxElevation,
+      };
+
+  factory FilterState.fromJson(Map<String, dynamic> json) => FilterState(
+        distanceRange: json['distanceRange'] as String?,
+        timeFilter: json['timeFilter'] as String? ?? 'now',
+        nearMeOnly: json['nearMeOnly'] as bool? ?? false,
+        surface: json['surface'] as String?,
+        maxElevation: (json['maxElevation'] as num?)?.toDouble(),
+      );
+}
+

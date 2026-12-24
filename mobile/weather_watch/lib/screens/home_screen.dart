@@ -4,12 +4,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models.dart';
 import '../widgets/route_card.dart';
+import '../widgets/score_badge.dart';
 import 'route_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final List<WeatherWindow> windows;
   final List<RouteSummary> routes;
   final Position? userPosition;
+  final FilterState filters;
+  final ValueChanged<FilterState> onFiltersChanged;
+  final VoidCallback onOpenFilterSheet;
   final Future<void> Function() onRefresh;
 
   const HomeScreen({
@@ -17,6 +21,9 @@ class HomeScreen extends StatefulWidget {
     required this.windows,
     required this.routes,
     this.userPosition,
+    required this.filters,
+    required this.onFiltersChanged,
+    required this.onOpenFilterSheet,
     required this.onRefresh,
   });
 
@@ -25,17 +32,22 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  String _timeFilter = 'now'; // now, +2h, +6h, tomorrow, date
   DateTime? _pickedDate;
-  bool _nearMeOnly = false;
+
+  // Default cycling start time — hide slots before 9am
+  static const int _defaultStartHour = 9;
 
   List<WeatherWindow> _filterWindows() {
     final now = DateTime.now();
     final pos = widget.userPosition;
+    final filters = widget.filters;
     return widget.windows.where((w) {
+      // Hide early morning slots (before 9am default start)
+      if (w.slotStart.hour < _defaultStartHour) return false;
+
       // Time filter
       bool timeMatch;
-      switch (_timeFilter) {
+      switch (filters.timeFilter) {
         case 'now':
           timeMatch = w.slotEnd.isAfter(now);
           break;
@@ -64,9 +76,41 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       if (!timeMatch) return false;
 
+      // Route-level filters (distance, surface, elevation)
+      final route = _findRoute(w.routeId);
+      if (route != null) {
+        // Distance range
+        if (filters.distanceRange != null) {
+          final d = route.distanceKm;
+          switch (filters.distanceRange) {
+            case '<50':
+              if (d >= 50) return false;
+              break;
+            case '50-100':
+              if (d < 50 || d >= 100) return false;
+              break;
+            case '100-150':
+              if (d < 100 || d >= 150) return false;
+              break;
+            case '>150':
+              if (d < 150) return false;
+              break;
+          }
+        }
+        // Surface
+        if (filters.surface != null && route.surfaceClass != filters.surface) {
+          return false;
+        }
+        // Max elevation
+        if (filters.maxElevation != null &&
+            route.elevationGain != null &&
+            route.elevationGain! > filters.maxElevation!) {
+          return false;
+        }
+      }
+
       // Near me filter
-      if (_nearMeOnly && pos != null) {
-        final route = _findRoute(w.routeId);
+      if (filters.nearMeOnly && pos != null) {
         if (route == null) return false;
         final dist = route.distanceFrom(pos.latitude, pos.longitude);
         if (dist == null || dist > 200) return false; // within 200km
@@ -85,7 +129,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (picked != null) {
       setState(() {
         _pickedDate = picked;
-        _timeFilter = 'date';
+        widget.onFiltersChanged(widget.filters.copyWith(timeFilter: 'date'));
       });
     }
   }
@@ -106,9 +150,47 @@ class _HomeScreenState extends State<HomeScreen> {
     return route.distanceFrom(pos.latitude, pos.longitude);
   }
 
+  Widget _weatherIcon(WeatherWindow w) {
+    final flags = w.flags.map((f) => f.toLowerCase()).toList();
+    IconData icon;
+    Color color;
+    if (flags.any((f) => f.contains('wet') || f.contains('rain'))) {
+      icon = Icons.water_drop;
+      color = Colors.blue;
+    } else if (flags.any((f) => f.contains('gust') || f.contains('wind'))) {
+      icon = Icons.air;
+      color = Colors.orange;
+    } else if (flags.any((f) => f.contains('cold') || f.contains('ice') || f.contains('snow'))) {
+      icon = Icons.ac_unit;
+      color = Colors.blueGrey;
+    } else {
+      icon = Icons.wb_sunny;
+      color = Colors.amber;
+    }
+    return Icon(icon, size: 20, color: color);
+  }
+
+  String _relativeDayLabel(String day) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final parts = day.split('-');
+    final target = DateTime(
+      int.parse(parts[0]),
+      int.parse(parts[1]),
+      int.parse(parts[2]),
+    );
+    final diff = target.difference(today).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Tomorrow';
+    if (diff > 1) return 'In $diff days';
+    if (diff == -1) return 'Yesterday';
+    return day;
+  }
+
   @override
   Widget build(BuildContext context) {
     final windows = _filterWindows();
+    final filters = widget.filters;
 
     if (windows.isEmpty) {
       return Center(child: Text('No windows found'));
@@ -159,33 +241,52 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               child: Padding(
                 padding: const EdgeInsets.all(20),
-                child: Column(
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Best window this week',
-                      style: TextStyle(fontSize: 14, color: Colors.grey),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      best.routeName ?? best.routeId,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Best window this week',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.green[800],
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            best.routeName ?? best.routeId,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${_relativeDayLabel(best.day)} · ${best.timeRange}',
+                            style: TextStyle(color: Colors.grey[700]),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 4,
+                            children: [
+                              _weatherIcon(best),
+                              ...best.flags.map((f) => Chip(
+                                    label: Text(f, style: const TextStyle(fontSize: 11)),
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  )),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${best.day} · ${best.timeRange} · Score ${best.score.toStringAsFixed(1)}',
-                      style: TextStyle(color: Colors.grey[700]),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      best.flags.isEmpty
-                          ? 'Good conditions'
-                          : best.flags.join(' · '),
-                      style: const TextStyle(fontSize: 13),
-                    ),
+                    const SizedBox(width: 16),
+                    ScoreBadge(score: best.score, size: 64),
                   ],
                 ),
               ),
@@ -199,7 +300,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Row(
                 children: [
                   ...['now', '+2h', '+6h', 'tomorrow'].map((f) {
-                    final selected = _timeFilter == f;
+                    final selected = filters.timeFilter == f;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: FilterChip(
@@ -210,7 +311,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           'tomorrow': 'Tomorrow',
                         }[f]!),
                         selected: selected,
-                        onSelected: (_) => setState(() => _timeFilter = f),
+                        onSelected: (_) => widget.onFiltersChanged(
+                          filters.copyWith(timeFilter: f),
+                        ),
                       ),
                     );
                   }),
@@ -220,7 +323,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       label: Text(_pickedDate != null
                           ? '${_pickedDate!.day}/${_pickedDate!.month}'
                           : 'Pick date'),
-                      selected: _timeFilter == 'date',
+                      selected: filters.timeFilter == 'date',
                       onSelected: (_) => _pickDate(),
                     ),
                   ),
@@ -228,7 +331,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.only(left: 8),
                     child: FilterChip(
                       label: const Text('Near me'),
-                      selected: _nearMeOnly,
+                      selected: filters.nearMeOnly,
                       onSelected: (v) {
                         if (widget.userPosition == null && v) {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -238,7 +341,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           );
                           return;
                         }
-                        setState(() => _nearMeOnly = v);
+                        widget.onFiltersChanged(
+                          filters.copyWith(nearMeOnly: v),
+                        );
                       },
                     ),
                   ),
@@ -246,6 +351,68 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
+          // Active filter chips summary
+          if (filters.distanceRange != null ||
+              filters.surface != null ||
+              filters.maxElevation != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    if (filters.distanceRange != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Chip(
+                          label: Text('Distance: ${filters.distanceRange}km'),
+                          onDeleted: () => widget.onFiltersChanged(
+                            FilterState(
+                              distanceRange: null,
+                              timeFilter: filters.timeFilter,
+                              nearMeOnly: filters.nearMeOnly,
+                              surface: filters.surface,
+                              maxElevation: filters.maxElevation,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (filters.surface != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Chip(
+                          label: Text('Surface: ${filters.surface}'),
+                          onDeleted: () => widget.onFiltersChanged(
+                            FilterState(
+                              distanceRange: filters.distanceRange,
+                              timeFilter: filters.timeFilter,
+                              nearMeOnly: filters.nearMeOnly,
+                              surface: null,
+                              maxElevation: filters.maxElevation,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (filters.maxElevation != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Chip(
+                          label: Text('Max elev: ${filters.maxElevation!.toStringAsFixed(0)}m'),
+                          onDeleted: () => widget.onFiltersChanged(
+                            FilterState(
+                              distanceRange: filters.distanceRange,
+                              timeFilter: filters.timeFilter,
+                              nearMeOnly: filters.nearMeOnly,
+                              surface: filters.surface,
+                              maxElevation: null,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           // Windows grouped by day
           for (final day in days) ...[
             Padding(
