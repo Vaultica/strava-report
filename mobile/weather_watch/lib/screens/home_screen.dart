@@ -10,6 +10,9 @@ class HomeScreen extends StatefulWidget {
   final List<WeatherWindow> windows;
   final List<RouteSummary> routes;
   final Position? userPosition;
+  final FilterState filters;
+  final ValueChanged<FilterState> onFiltersChanged;
+  final VoidCallback onOpenFilterSheet;
   final Future<void> Function() onRefresh;
 
   const HomeScreen({
@@ -17,6 +20,9 @@ class HomeScreen extends StatefulWidget {
     required this.windows,
     required this.routes,
     this.userPosition,
+    required this.filters,
+    required this.onFiltersChanged,
+    required this.onOpenFilterSheet,
     required this.onRefresh,
   });
 
@@ -25,17 +31,16 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  String _timeFilter = 'now'; // now, +2h, +6h, tomorrow, date
   DateTime? _pickedDate;
-  bool _nearMeOnly = false;
 
   List<WeatherWindow> _filterWindows() {
     final now = DateTime.now();
     final pos = widget.userPosition;
+    final filters = widget.filters;
     return widget.windows.where((w) {
       // Time filter
       bool timeMatch;
-      switch (_timeFilter) {
+      switch (filters.timeFilter) {
         case 'now':
           timeMatch = w.slotEnd.isAfter(now);
           break;
@@ -65,7 +70,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!timeMatch) return false;
 
       // Near me filter
-      if (_nearMeOnly && pos != null) {
+      if (filters.nearMeOnly && pos != null) {
         final route = _findRoute(w.routeId);
         if (route == null) return false;
         final dist = route.distanceFrom(pos.latitude, pos.longitude);
@@ -85,7 +90,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (picked != null) {
       setState(() {
         _pickedDate = picked;
-        _timeFilter = 'date';
+        widget.onFiltersChanged(widget.filters.copyWith(timeFilter: 'date'));
       });
     }
   }
@@ -109,6 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final windows = _filterWindows();
+    final filters = widget.filters;
 
     if (windows.isEmpty) {
       return Center(child: Text('No windows found'));
@@ -199,7 +205,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Row(
                 children: [
                   ...['now', '+2h', '+6h', 'tomorrow'].map((f) {
-                    final selected = _timeFilter == f;
+                    final selected = filters.timeFilter == f;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: FilterChip(
@@ -210,7 +216,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           'tomorrow': 'Tomorrow',
                         }[f]!),
                         selected: selected,
-                        onSelected: (_) => setState(() => _timeFilter = f),
+                        onSelected: (_) => widget.onFiltersChanged(
+                          filters.copyWith(timeFilter: f),
+                        ),
                       ),
                     );
                   }),
@@ -220,7 +228,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       label: Text(_pickedDate != null
                           ? '${_pickedDate!.day}/${_pickedDate!.month}'
                           : 'Pick date'),
-                      selected: _timeFilter == 'date',
+                      selected: filters.timeFilter == 'date',
                       onSelected: (_) => _pickDate(),
                     ),
                   ),
@@ -228,7 +236,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.only(left: 8),
                     child: FilterChip(
                       label: const Text('Near me'),
-                      selected: _nearMeOnly,
+                      selected: filters.nearMeOnly,
                       onSelected: (v) {
                         if (widget.userPosition == null && v) {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -238,7 +246,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           );
                           return;
                         }
-                        setState(() => _nearMeOnly = v);
+                        widget.onFiltersChanged(
+                          filters.copyWith(nearMeOnly: v),
+                        );
                       },
                     ),
                   ),
