@@ -69,9 +69,41 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       if (!timeMatch) return false;
 
+      // Route-level filters (distance, surface, elevation)
+      final route = _findRoute(w.routeId);
+      if (route != null) {
+        // Distance range
+        if (filters.distanceRange != null) {
+          final d = route.distanceKm;
+          switch (filters.distanceRange) {
+            case '<50':
+              if (d >= 50) return false;
+              break;
+            case '50-100':
+              if (d < 50 || d >= 100) return false;
+              break;
+            case '100-150':
+              if (d < 100 || d >= 150) return false;
+              break;
+            case '>150':
+              if (d < 150) return false;
+              break;
+          }
+        }
+        // Surface
+        if (filters.surface != null && route.surfaceClass != filters.surface) {
+          return false;
+        }
+        // Max elevation
+        if (filters.maxElevation != null &&
+            route.elevationGain != null &&
+            route.elevationGain! > filters.maxElevation!) {
+          return false;
+        }
+      }
+
       // Near me filter
       if (filters.nearMeOnly && pos != null) {
-        final route = _findRoute(w.routeId);
         if (route == null) return false;
         final dist = route.distanceFrom(pos.latitude, pos.longitude);
         if (dist == null || dist > 200) return false; // within 200km
