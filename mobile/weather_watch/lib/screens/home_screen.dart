@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models.dart';
 import '../widgets/route_card.dart';
+import '../widgets/score_badge.dart';
 import 'route_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -143,6 +144,26 @@ class _HomeScreenState extends State<HomeScreen> {
     return route.distanceFrom(pos.latitude, pos.longitude);
   }
 
+  Widget _weatherIcon(WeatherWindow w) {
+    final flags = w.flags.map((f) => f.toLowerCase()).toList();
+    IconData icon;
+    Color color;
+    if (flags.any((f) => f.contains('wet') || f.contains('rain'))) {
+      icon = Icons.water_drop;
+      color = Colors.blue;
+    } else if (flags.any((f) => f.contains('gust') || f.contains('wind'))) {
+      icon = Icons.air;
+      color = Colors.orange;
+    } else if (flags.any((f) => f.contains('cold') || f.contains('ice') || f.contains('snow'))) {
+      icon = Icons.ac_unit;
+      color = Colors.blueGrey;
+    } else {
+      icon = Icons.wb_sunny;
+      color = Colors.amber;
+    }
+    return Icon(icon, size: 20, color: color);
+  }
+
   @override
   Widget build(BuildContext context) {
     final windows = _filterWindows();
@@ -197,33 +218,48 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               child: Padding(
                 padding: const EdgeInsets.all(20),
-                child: Column(
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Best window this week',
-                      style: TextStyle(fontSize: 14, color: Colors.grey),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      best.routeName ?? best.routeId,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Best window this week',
+                            style: TextStyle(fontSize: 14, color: Colors.grey),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            best.routeName ?? best.routeId,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${best.day} · ${best.timeRange}',
+                            style: TextStyle(color: Colors.grey[700]),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 4,
+                            children: [
+                              _weatherIcon(best),
+                              ...best.flags.map((f) => Chip(
+                                    label: Text(f, style: const TextStyle(fontSize: 11)),
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  )),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${best.day} · ${best.timeRange} · Score ${best.score.toStringAsFixed(1)}',
-                      style: TextStyle(color: Colors.grey[700]),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      best.flags.isEmpty
-                          ? 'Good conditions'
-                          : best.flags.join(' · '),
-                      style: const TextStyle(fontSize: 13),
-                    ),
+                    const SizedBox(width: 16),
+                    ScoreBadge(score: best.score, size: 64),
                   ],
                 ),
               ),
