@@ -27,10 +27,56 @@ class RoutesScreen extends StatefulWidget {
 }
 
 class _RoutesScreenState extends State<RoutesScreen> {
+  DateTime? _pickedDate;
+
+  bool _matchesTimeFilter(RouteSummary r) {
+    final w = r.bestWindow;
+    if (w == null) return true; // no window — always show
+    final now = DateTime.now();
+    final filters = widget.filters;
+    switch (filters.timeFilter) {
+      case 'now':
+        return w.slotEnd.isAfter(now);
+      case '+2h':
+        final target = now.add(const Duration(hours: 2));
+        return w.slotStart.isBefore(target) && w.slotEnd.isAfter(now);
+      case '+6h':
+        final target = now.add(const Duration(hours: 6));
+        return w.slotStart.isBefore(target) && w.slotEnd.isAfter(now);
+      case 'tomorrow':
+        final tomorrow = DateTime(now.year, now.month, now.day + 1);
+        final dayAfter = tomorrow.add(const Duration(days: 1));
+        return !w.slotStart.isBefore(tomorrow) && w.slotStart.isBefore(dayAfter);
+      case 'date':
+        if (_pickedDate == null) return true;
+        return w.day == '${_pickedDate!.year}-${_pickedDate!.month.toString().padLeft(2, '0')}-${_pickedDate!.day.toString().padLeft(2, '0')}';
+      default:
+        return true;
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _pickedDate ?? DateTime.now(),
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 7)),
+    );
+    if (picked != null) {
+      setState(() {
+        _pickedDate = picked;
+        widget.onFiltersChanged(widget.filters.copyWith(timeFilter: 'date'));
+      });
+    }
+  }
+
   List<RouteSummary> _applyFilter(List<RouteSummary> routes) {
     final pos = widget.userPosition;
     final filters = widget.filters;
     var filtered = routes;
+
+    // Time filter — only show routes whose best window matches
+    filtered = filtered.where(_matchesTimeFilter).toList();
 
     // Near me filter
     if (filters.nearMeOnly && pos != null) {
@@ -86,6 +132,45 @@ class _RoutesScreenState extends State<RoutesScreen> {
     }
     return Column(
       children: [
+        // Time filter chips
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ...['now', '+2h', '+6h', 'tomorrow'].map((f) {
+                  final selected = widget.filters.timeFilter == f;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: FilterChip(
+                      label: Text({
+                        'now': 'Now',
+                        '+2h': '+2h',
+                        '+6h': '+6h',
+                        'tomorrow': 'Tomorrow',
+                      }[f]!),
+                      selected: selected,
+                      onSelected: (_) => widget.onFiltersChanged(
+                        widget.filters.copyWith(timeFilter: f),
+                      ),
+                    ),
+                  );
+                }),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: FilterChip(
+                    label: Text(_pickedDate != null
+                        ? '${_pickedDate!.day}/${_pickedDate!.month}'
+                        : 'Pick date'),
+                    selected: widget.filters.timeFilter == 'date',
+                    onSelected: (_) => _pickDate(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
         // Active filter chips summary
         if (widget.filters.distanceRange != null ||
             widget.filters.surface != null ||
