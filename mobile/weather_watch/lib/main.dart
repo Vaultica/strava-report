@@ -8,7 +8,6 @@ import 'api_client.dart';
 import 'models.dart';
 import 'mock_data.dart';
 import 'screens/home_screen.dart';
-import 'screens/routes_screen.dart';
 import 'screens/alerts_screen.dart';
 import 'widgets/filter_sheet.dart';
 
@@ -194,16 +193,6 @@ class _MainScreenState extends State<MainScreen> {
         onOpenFilterSheet: _openFilterSheet,
         onRefresh: _loadData,
       ),
-      RoutesScreen(
-        routes: _routes,
-        userPosition: _userPosition,
-        filters: _filters,
-        onFiltersChanged: (f) => setState(() {
-          _filters = f;
-          _saveFilters();
-        }),
-        onOpenFilterSheet: _openFilterSheet,
-      ),
       AlertsScreen(alerts: _alerts),
     ];
 
@@ -246,7 +235,6 @@ class _MainScreenState extends State<MainScreen> {
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.calendar_today), label: 'This Week'),
-          NavigationDestination(icon: Icon(Icons.route), label: 'Routes'),
           NavigationDestination(icon: Icon(Icons.notifications), label: 'Alerts'),
         ],
       ),

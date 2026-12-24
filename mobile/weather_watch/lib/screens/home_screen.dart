@@ -324,6 +324,50 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
+          // Active filter chips summary
+          if (filters.distanceRange != null ||
+              filters.surface != null ||
+              filters.maxElevation != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    if (filters.distanceRange != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Chip(
+                          label: Text('Distance: ${filters.distanceRange}km'),
+                          onDeleted: () => widget.onFiltersChanged(
+                            filters.copyWith(distanceRange: null),
+                          ),
+                        ),
+                      ),
+                    if (filters.surface != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Chip(
+                          label: Text('Surface: ${filters.surface}'),
+                          onDeleted: () => widget.onFiltersChanged(
+                            filters.copyWith(surface: null),
+                          ),
+                        ),
+                      ),
+                    if (filters.maxElevation != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Chip(
+                          label: Text('Max elev: ${filters.maxElevation!.toStringAsFixed(0)}m'),
+                          onDeleted: () => widget.onFiltersChanged(
+                            filters.copyWith(maxElevation: null),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           // Windows grouped by day
           for (final day in days) ...[
             Padding(
