@@ -49,8 +49,12 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void initState() {
     super.initState();
-    _loadPrefs();
-    _loadData();
+    _init();
+  }
+
+  Future<void> _init() async {
+    await _loadPrefs();
+    await _loadData();
     _getLocation();
   }
 
@@ -73,17 +77,14 @@ class _MainScreenState extends State<MainScreen> {
 
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _apiKey = prefs.getString('api_key') ?? '';
-    });
+    _apiKey = prefs.getString('api_key') ?? '';
     // Prompt for API key on first launch if not in mock mode
     if (!_useMock && _apiKey.isEmpty && mounted) {
       final key = await _promptApiKey();
       if (key != null && key.isNotEmpty) {
-        setState(() => _apiKey = key);
+        _apiKey = key;
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('api_key', key);
-        _loadData();
       }
     }
   }
