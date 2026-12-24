@@ -170,6 +170,20 @@ class _HomeScreenState extends State<HomeScreen> {
     return Icon(icon, size: 20, color: color);
   }
 
+  Color _heroBackgroundColor(WeatherWindow w) {
+    final flags = w.flags.map((f) => f.toLowerCase()).toList();
+    if (flags.any((f) => f.contains('wet') || f.contains('rain'))) {
+      return Colors.blue[50]!;
+    } else if (flags.any((f) => f.contains('cold') || f.contains('ice') || f.contains('snow'))) {
+      return Colors.blueGrey[50]!;
+    } else if (flags.any((f) => f.contains('gust') || f.contains('wind'))) {
+      return Colors.orange[50]!;
+    } else {
+      // Sunny / dry
+      return Colors.amber[50]!;
+    }
+  }
+
   String _relativeDayLabel(String day) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -217,81 +231,112 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
 
-    // Best window of the week (highest score)
-    final best = windows.reduce((a, b) => a.score > b.score ? a : b);
+    // Top 3 windows by score for carousel
+    final topWindows = [...windows]..sort((a, b) => b.score.compareTo(a.score));
+    final top3 = topWindows.take(3).toList();
 
     return RefreshIndicator(
       onRefresh: widget.onRefresh,
       child: ListView(
         children: [
-          // Hero card
-          Card(
-            margin: const EdgeInsets.all(16),
-            color: Colors.green.withValues(alpha: 0.1),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => RouteDetailScreen(
-                    window: best,
-                    route: _findRoute(best.routeId),
-                  ),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Best window this week',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.green[800],
-                              fontWeight: FontWeight.w500,
+          // Hero carousel — top 3 routes
+          if (top3.isNotEmpty)
+            SizedBox(
+              height: 200,
+              child: PageView.builder(
+                itemCount: top3.length,
+                itemBuilder: (context, index) {
+                  final w = top3[index];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Card(
+                      color: _heroBackgroundColor(w),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => RouteDetailScreen(
+                              window: w,
+                              route: _findRoute(w.routeId),
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            best.routeName ?? best.routeId,
-                            style: const TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${_relativeDayLabel(best.day)} · ${best.timeRange}',
-                            style: TextStyle(color: Colors.grey[700]),
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 4,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _weatherIcon(best),
-                              ...best.flags.map((f) => Chip(
-                                    label: Text(f, style: const TextStyle(fontSize: 11)),
-                                    visualDensity: VisualDensity.compact,
-                                    materialTapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  )),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      index == 0 ? 'Best window this week' : 'Top ${index + 1} window',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        color: Colors.blue[900],
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      w.routeName ?? w.routeId,
+                                      style: const TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${_relativeDayLabel(w.day)} · ${w.timeRange}',
+                                      style: TextStyle(color: Colors.grey[700]),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 4,
+                                      children: [
+                                        _weatherIcon(w),
+                                        ...w.flags.map((f) => Chip(
+                                              label: Text(f, style: const TextStyle(fontSize: 11)),
+                                              visualDensity: VisualDensity.compact,
+                                              materialTapTargetSize:
+                                                  MaterialTapTargetSize.shrinkWrap,
+                                            )),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              ScoreBadge(score: w.score, size: 56),
                             ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 16),
-                    ScoreBadge(score: best.score, size: 64),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
-          ),
+          if (top3.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(top3.length, (index) {
+                  return Container(
+                    width: 8,
+                    height: 8,
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: index == 0 ? Colors.blue : Colors.grey[300],
+                    ),
+                  );
+                }),
+              ),
+            ),
           // Time filter chips + Near me toggle
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

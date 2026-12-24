@@ -177,7 +177,7 @@ class RouteDetailScreen extends StatelessWidget {
                             const FlSpot(3, 6),
                           ],
                           isCurved: true,
-                          color: Colors.green,
+                          color: Colors.blue,
                           barWidth: 3,
                         ),
                       ],
