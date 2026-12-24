@@ -10,7 +10,7 @@ import 'mock_data.dart';
 import 'screens/home_screen.dart';
 import 'screens/alerts_screen.dart';
 import 'widgets/filter_sheet.dart';
-import 'widgets/www_logo.dart';
+import 'widgets/ridecast_logo.dart';
 
 void main() => runApp(const WeatherWatchApp());
 
@@ -202,7 +202,7 @@ class _MainScreenState extends State<MainScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const WWWLogo(size: 28),
+            const RideCastLogo(style: LogoStyle.monogram, size: 28),
             const SizedBox(width: 8),
             const Text('RideCast'),
           ],
