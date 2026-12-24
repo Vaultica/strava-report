@@ -150,26 +150,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return route.distanceFrom(pos.latitude, pos.longitude);
   }
 
-  Widget _weatherIcon(WeatherWindow w) {
-    final flags = w.flags.map((f) => f.toLowerCase()).toList();
-    IconData icon;
-    Color color;
-    if (flags.any((f) => f.contains('wet') || f.contains('rain'))) {
-      icon = Icons.water_drop;
-      color = Colors.blue;
-    } else if (flags.any((f) => f.contains('gust') || f.contains('wind'))) {
-      icon = Icons.air;
-      color = Colors.orange;
-    } else if (flags.any((f) => f.contains('cold') || f.contains('ice') || f.contains('snow'))) {
-      icon = Icons.ac_unit;
-      color = Colors.blueGrey;
-    } else {
-      icon = Icons.wb_sunny;
-      color = Colors.amber;
-    }
-    return Icon(icon, size: 20, color: color);
-  }
-
   Color _heroBackgroundColor(WeatherWindow w) {
     final flags = w.flags.map((f) => f.toLowerCase()).toList();
     if (flags.any((f) => f.contains('wet') || f.contains('rain'))) {
@@ -323,15 +303,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                     const SizedBox(height: 8),
                                     Wrap(
                                       spacing: 4,
-                                      children: [
-                                        _weatherIcon(w),
-                                        ...w.flags.map((f) => Chip(
-                                              label: Text(f, style: const TextStyle(fontSize: 11)),
-                                              visualDensity: VisualDensity.compact,
-                                              materialTapTargetSize:
-                                                  MaterialTapTargetSize.shrinkWrap,
-                                            )),
-                                      ],
+                                      children: w.flags.map((f) => Chip(
+                                            label: Text(f, style: const TextStyle(fontSize: 11)),
+                                            visualDensity: VisualDensity.compact,
+                                            materialTapTargetSize:
+                                                MaterialTapTargetSize.shrinkWrap,
+                                          )).toList(),
                                     ),
                                   ],
                                 ),
