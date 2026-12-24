@@ -164,6 +164,16 @@ class _HomeScreenState extends State<HomeScreen> {
     return Icon(icon, size: 20, color: color);
   }
 
+  String _relativeDayLabel(String day) {
+    final now = DateTime.now();
+    final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    final tomorrowStr = '${tomorrow.year}-${tomorrow.month.toString().padLeft(2, '0')}-${tomorrow.day.toString().padLeft(2, '0')}';
+    if (day == today) return 'Today';
+    if (day == tomorrowStr) return 'Tomorrow';
+    return day;
+  }
+
   @override
   Widget build(BuildContext context) {
     final windows = _filterWindows();
@@ -225,9 +235,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
+                          Text(
                             'Best window this week',
-                            style: TextStyle(fontSize: 14, color: Colors.grey),
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.green[800],
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                           const SizedBox(height: 8),
                           Text(
@@ -239,7 +253,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '${best.day} · ${best.timeRange}',
+                            '${_relativeDayLabel(best.day)} · ${best.timeRange}',
                             style: TextStyle(color: Colors.grey[700]),
                           ),
                           const SizedBox(height: 8),
