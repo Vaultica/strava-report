@@ -34,9 +34,11 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   int _index = 0;
-  bool _isMock = true;
   String _apiKey = '';
   final String _baseUrl = 'https://weather-api-759946514926.europe-west2.run.app';
+
+  // Build-time flag: flutter run --dart-define=USE_MOCK=true
+  bool get _useMock => bool.fromEnvironment('USE_MOCK');
 
   List<WeatherWindow> _windows = [];
   List<RouteSummary> _routes = [];
@@ -72,23 +74,18 @@ class _MainScreenState extends State<MainScreen> {
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
-      _isMock = prefs.getBool('is_mock') ?? true;
       _apiKey = prefs.getString('api_key') ?? '';
     });
-  }
-
-  Future<void> _toggleMock() async {
-    if (_isMock && _apiKey.isEmpty) {
+    // Prompt for API key on first launch if not in mock mode
+    if (!_useMock && _apiKey.isEmpty && mounted) {
       final key = await _promptApiKey();
-      if (key == null || key.isEmpty) return;
-      _apiKey = key;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('api_key', key);
+      if (key != null && key.isNotEmpty) {
+        setState(() => _apiKey = key);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('api_key', key);
+        _loadData();
+      }
     }
-    final prefs = await SharedPreferences.getInstance();
-    setState(() => _isMock = !_isMock);
-    await prefs.setBool('is_mock', _isMock);
-    _loadData();
   }
 
   Future<String?> _promptApiKey() async {
@@ -122,7 +119,7 @@ class _MainScreenState extends State<MainScreen> {
 
   Future<void> _loadData() async {
     setState(() => _loading = true);
-    if (_isMock) {
+    if (_useMock) {
       setState(() {
         _windows = mockWindows;
         _routes = mockRoutes;
@@ -165,8 +162,6 @@ class _MainScreenState extends State<MainScreen> {
         windows: _windows,
         routes: _routes,
         userPosition: _userPosition,
-        isMock: _isMock,
-        onToggleMock: _toggleMock,
         onRefresh: _loadData,
       ),
       RoutesScreen(routes: _routes, userPosition: _userPosition),
@@ -175,7 +170,18 @@ class _MainScreenState extends State<MainScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Weather Window Watch'),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Image.asset(
+              'assets/icons/app_icon.png',
+              width: 28,
+              height: 28,
+            ),
+            const SizedBox(width: 8),
+            const Text('Weather Window Watch'),
+          ],
+        ),
         actions: [
           if (_loading)
             const Padding(
