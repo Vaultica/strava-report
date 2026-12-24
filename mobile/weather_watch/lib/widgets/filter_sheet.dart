@@ -46,7 +46,7 @@ class _FilterSheetState extends State<FilterSheet> {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -61,6 +61,7 @@ class _FilterSheetState extends State<FilterSheet> {
             _sectionLabel('Distance'),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: _distanceOptions.map((o) {
                 final selected = (_state.distanceRange ?? '') == o.id;
                 return FilterChip(
@@ -83,6 +84,7 @@ class _FilterSheetState extends State<FilterSheet> {
             _sectionLabel('Surface'),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: _surfaceOptions.map((o) {
                 final selected = (_state.surface ?? '') == o.id;
                 return FilterChip(
@@ -105,6 +107,7 @@ class _FilterSheetState extends State<FilterSheet> {
             _sectionLabel('Max elevation'),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: _elevationOptions.map((o) {
                 final selected = (_state.maxElevation?.toString() ?? '') == o.id;
                 return FilterChip(
