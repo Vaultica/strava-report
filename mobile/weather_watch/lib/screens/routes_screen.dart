@@ -3,7 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models.dart';
-import '../widgets/score_badge.dart';
+import '../widgets/route_card.dart';
 import 'route_detail_screen.dart';
 
 class RoutesScreen extends StatefulWidget {
@@ -51,37 +51,10 @@ class _RoutesScreenState extends State<RoutesScreen> {
     }
   }
 
-  String _subtitle(RouteSummary r) {
-    final pos = widget.userPosition;
-    final distFromUser = pos != null ? r.distanceFrom(pos.latitude, pos.longitude) : null;
-    final distStr = distFromUser != null
-        ? ' · ${distFromUser.toStringAsFixed(0)}km away'
-        : '';
-    return '${r.distanceKm.toStringAsFixed(0)} km · ${r.typeLabel} · ${r.surfaceClass}'
-        '${r.bestWindow != null ? " · Best: ${r.bestWindow!.day} ${r.bestWindow!.timeRange}" : ""}'
-        '$distStr';
-  }
-
-  Widget _sourceBadge(String source) {
-    final color = switch (source) {
-      'strava' => const Color(0xFFFC4C02),
-      'komoot' => const Color(0xFF5B9BD5),
-      'rwgps' => const Color(0xFF2E7D32),
-      _ => Colors.grey,
-    };
-    return CircleAvatar(
-      radius: 16,
-      backgroundColor: color.withValues(alpha: 0.15),
-      child: Text(
-        source[0].toUpperCase(),
-        style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 14),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final filtered = _applyFilter(widget.routes);
+    final pos = widget.userPosition;
 
     if (filtered.isEmpty) {
       return const Center(child: Text('No routes found'));
@@ -89,7 +62,7 @@ class _RoutesScreenState extends State<RoutesScreen> {
     return Column(
       children: [
         // Near me toggle
-        if (widget.userPosition != null)
+        if (pos != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Row(
@@ -127,21 +100,17 @@ class _RoutesScreenState extends State<RoutesScreen> {
             itemCount: filtered.length,
             itemBuilder: (context, i) {
               final r = filtered[i];
-              final w = r.bestWindow;
-              return Card(
-                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                child: ListTile(
-                  leading: _sourceBadge(r.source),
-                  title: Text(r.routeName),
-                  subtitle: Text(_subtitle(r)),
-                  trailing: w != null
-                      ? ScoreBadge(score: w.score, size: 40)
-                      : const Icon(Icons.chevron_right, color: Colors.grey),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => RouteDetailScreen(window: w, route: r),
-                    ),
+              final distFromUser = pos != null
+                  ? r.distanceFrom(pos.latitude, pos.longitude)
+                  : null;
+              return RouteCard(
+                route: r,
+                window: r.bestWindow,
+                distanceFromUserKm: distFromUser,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => RouteDetailScreen(window: r.bestWindow, route: r),
                   ),
                 ),
               );

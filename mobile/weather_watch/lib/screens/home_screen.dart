@@ -3,7 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models.dart';
-import '../widgets/window_card.dart';
+import '../widgets/route_card.dart';
 import 'route_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -272,19 +272,30 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
-            ...byDay[day]!.map((w) => WindowCard(
-                  window: w,
-                  distanceKm: _distanceFromUser(w),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => RouteDetailScreen(
-                        window: w,
-                        route: _findRoute(w.routeId),
-                      ),
+            ...byDay[day]!.map((w) {
+              final route = _findRoute(w.routeId);
+              return RouteCard(
+                route: route ?? RouteSummary(
+                  routeId: w.routeId,
+                  routeName: w.routeName ?? w.routeId,
+                  source: 'unknown',
+                  distanceKm: 0,
+                  typeLabel: '',
+                  surfaceClass: '',
+                ),
+                window: w,
+                distanceFromUserKm: _distanceFromUser(w),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => RouteDetailScreen(
+                      window: w,
+                      route: route,
                     ),
                   ),
-                )),
+                ),
+              );
+            }),
           ],
         ],
       ),
