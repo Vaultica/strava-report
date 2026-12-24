@@ -1,7 +1,6 @@
 // RideCast — app entry point.
 
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:geolocator/geolocator.dart';
@@ -49,7 +48,6 @@ class _MainScreenState extends State<MainScreen> {
   List<Alert> _alerts = [];
   bool _loading = false;
   Position? _userPosition;
-  LogoStyle _logoStyle = LogoStyle.monogram;
 
   @override
   void initState() {
@@ -204,22 +202,12 @@ class _MainScreenState extends State<MainScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            RideCastLogo(style: _logoStyle, size: 28),
+            const RideCastLogo(style: LogoStyle.monogram, size: 28),
             const SizedBox(width: 8),
             const Text('RideCast'),
           ],
         ),
         actions: [
-          if (kDebugMode)
-            IconButton(
-              icon: const Icon(Icons.palette),
-              onPressed: () => setState(() {
-                final styles = LogoStyle.values;
-                final current = styles.indexOf(_logoStyle);
-                _logoStyle = styles[(current + 1) % styles.length];
-              }),
-              tooltip: 'Cycle logo style',
-            ),
           IconButton(
             icon: const Icon(Icons.filter_list),
             onPressed: _openFilterSheet,
