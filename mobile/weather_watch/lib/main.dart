@@ -1,4 +1,4 @@
-// Weather Window Watch — app entry point.
+// RideCast — app entry point.
 
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
@@ -20,7 +20,7 @@ class WeatherWatchApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Weather Window Watch',
+      title: 'RideCast',
       theme: ThemeData(colorScheme: .fromSeed(seedColor: Colors.blue)),
       home: const MainScreen(),
     );
@@ -204,7 +204,7 @@ class _MainScreenState extends State<MainScreen> {
           children: [
             const WWWLogo(size: 28),
             const SizedBox(width: 8),
-            const Text('Weather Window Watch'),
+            const Text('RideCast'),
           ],
         ),
         actions: [
