@@ -34,11 +34,17 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   DateTime? _pickedDate;
 
+  // Default cycling start time — hide slots before 9am
+  static const int _defaultStartHour = 9;
+
   List<WeatherWindow> _filterWindows() {
     final now = DateTime.now();
     final pos = widget.userPosition;
     final filters = widget.filters;
     return widget.windows.where((w) {
+      // Hide early morning slots (before 9am default start)
+      if (w.slotStart.hour < _defaultStartHour) return false;
+
       // Time filter
       bool timeMatch;
       switch (filters.timeFilter) {
@@ -166,11 +172,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _relativeDayLabel(String day) {
     final now = DateTime.now();
-    final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    final tomorrow = DateTime(now.year, now.month, now.day + 1);
-    final tomorrowStr = '${tomorrow.year}-${tomorrow.month.toString().padLeft(2, '0')}-${tomorrow.day.toString().padLeft(2, '0')}';
-    if (day == today) return 'Today';
-    if (day == tomorrowStr) return 'Tomorrow';
+    final today = DateTime(now.year, now.month, now.day);
+    final parts = day.split('-');
+    final target = DateTime(
+      int.parse(parts[0]),
+      int.parse(parts[1]),
+      int.parse(parts[2]),
+    );
+    final diff = target.difference(today).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Tomorrow';
+    if (diff > 1) return 'In $diff days';
+    if (diff == -1) return 'Yesterday';
     return day;
   }
 
@@ -354,7 +367,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Chip(
                           label: Text('Distance: ${filters.distanceRange}km'),
                           onDeleted: () => widget.onFiltersChanged(
-                            filters.copyWith(distanceRange: null),
+                            FilterState(
+                              distanceRange: null,
+                              timeFilter: filters.timeFilter,
+                              nearMeOnly: filters.nearMeOnly,
+                              surface: filters.surface,
+                              maxElevation: filters.maxElevation,
+                            ),
                           ),
                         ),
                       ),
@@ -364,7 +383,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Chip(
                           label: Text('Surface: ${filters.surface}'),
                           onDeleted: () => widget.onFiltersChanged(
-                            filters.copyWith(surface: null),
+                            FilterState(
+                              distanceRange: filters.distanceRange,
+                              timeFilter: filters.timeFilter,
+                              nearMeOnly: filters.nearMeOnly,
+                              surface: null,
+                              maxElevation: filters.maxElevation,
+                            ),
                           ),
                         ),
                       ),
@@ -374,7 +399,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Chip(
                           label: Text('Max elev: ${filters.maxElevation!.toStringAsFixed(0)}m'),
                           onDeleted: () => widget.onFiltersChanged(
-                            filters.copyWith(maxElevation: null),
+                            FilterState(
+                              distanceRange: filters.distanceRange,
+                              timeFilter: filters.timeFilter,
+                              nearMeOnly: filters.nearMeOnly,
+                              surface: filters.surface,
+                              maxElevation: null,
+                            ),
                           ),
                         ),
                       ),
