@@ -202,9 +202,16 @@ class _MainScreenState extends State<MainScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const RideCastLogo(style: LogoStyle.monogram, size: 28),
+            const RideCastLogo(size: 28),
             const SizedBox(width: 8),
-            const Text('RideCast'),
+            const Text(
+              'RideCast',
+              style: TextStyle(
+                fontFamily: 'Quicksand',
+                fontWeight: FontWeight.w500,
+                letterSpacing: 1,
+              ),
+            ),
           ],
         ),
         actions: [
