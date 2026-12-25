@@ -1,26 +1,47 @@
 // Route detail screen — score, metrics, hourly chart, explanation.
+// Includes time-aware ride score with start time picker (item 5 of #50).
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fl_chart/fl_chart.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models.dart';
+import '../api_client.dart';
 import '../widgets/score_badge.dart';
 import '../widgets/source_icon.dart';
 
-class RouteDetailScreen extends StatelessWidget {
+class RouteDetailScreen extends StatefulWidget {
   final WeatherWindow? window;
   final RouteSummary? route;
 
   const RouteDetailScreen({super.key, this.window, this.route});
 
+  @override
+  State<RouteDetailScreen> createState() => _RouteDetailScreenState();
+}
+
+class _RouteDetailScreenState extends State<RouteDetailScreen> {
+  static const String _baseUrl = 'https://weather-api-759946514926.europe-west2.run.app';
+
+  double _speedMultiplier = 1.0;
+  DateTime _startTime = DateTime.now();
+  RideScore? _rideScore;
+  bool _loadingScore = false;
+  String? _scoreError;
+
+  static const double _minMultiplier = 0.8;
+  static const double _maxMultiplier = 1.2;
+  static const double _step = 0.05;
+
+  ApiClient? _api;
+
   String get _sourceLabel {
-    if (route == null) return '';
-    return route!.source.toUpperCase();
+    if (widget.route == null) return '';
+    return widget.route!.source.toUpperCase();
   }
 
   Color get _sourceColor {
-    if (route == null) return Colors.grey;
-    switch (route!.source) {
+    if (widget.route == null) return Colors.grey;
+    switch (widget.route!.source) {
       case 'strava': return const Color(0xFFFC4C02);
       case 'komoot': return const Color(0xFF5B9BD5);
       case 'rwgps': return const Color(0xFF2E7D32);
@@ -28,17 +49,101 @@ class RouteDetailScreen extends StatelessWidget {
     }
   }
 
+  @override
+  void initState() {
+    super.initState();
+    // Default start time: 9am on the window's day if it's in the future,
+    // otherwise the window's slot start.
+    if (widget.window != null) {
+      final slotStart = widget.window!.slotStart;
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final slotDay = DateTime(slotStart.year, slotStart.month, slotStart.day);
+      if (slotDay.isAfter(today)) {
+        _startTime = DateTime(slotStart.year, slotStart.month, slotStart.day, 9, 0);
+      } else {
+        _startTime = slotStart;
+      }
+    }
+    _initApi();
+  }
+
+  Future<void> _initApi() async {
+    final prefs = await SharedPreferences.getInstance();
+    final apiKey = prefs.getString('api_key') ?? '';
+    if (apiKey.isEmpty || !mounted) return;
+    setState(() => _api = ApiClient(baseUrl: _baseUrl, apiKey: apiKey));
+    _fetchRideScore();
+  }
+
+  Future<void> _fetchRideScore() async {
+    if (_api == null || widget.route == null) return;
+    setState(() {
+      _loadingScore = true;
+      _scoreError = null;
+    });
+    try {
+      final score = await _api!.getRideScore(
+        widget.route!.routeId,
+        startTime: _startTime,
+        speedMultiplier: _speedMultiplier,
+      );
+      if (mounted) {
+        setState(() {
+          _rideScore = score;
+          _loadingScore = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _scoreError = e.toString();
+          _loadingScore = false;
+        });
+      }
+    }
+  }
+
   Future<void> _openExternal() async {
-    if (route?.externalUrl != null) {
-      final uri = Uri.parse(route!.externalUrl!);
+    if (widget.route?.externalUrl != null) {
+      final uri = Uri.parse(widget.route!.externalUrl!);
       if (await canLaunchUrl(uri)) {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
       }
     }
   }
 
+  void _adjustSpeed(double delta) {
+    setState(() {
+      _speedMultiplier = (_speedMultiplier + delta).clamp(_minMultiplier, _maxMultiplier);
+    });
+    _fetchRideScore();
+  }
+
+  Future<void> _pickStartTime() async {
+    if (!mounted) return;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _startTime,
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 7)),
+    );
+    if (picked == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_startTime),
+    );
+    if (time == null || !mounted) return;
+    setState(() {
+      _startTime = DateTime(picked.year, picked.month, picked.day, time.hour, time.minute);
+    });
+    _fetchRideScore();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final route = widget.route;
+    final window = widget.window;
     final title = window?.routeName ?? route?.routeName ?? 'Route';
     return Scaffold(
       appBar: AppBar(title: Text(title)),
@@ -54,24 +159,66 @@ class RouteDetailScreen extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        SourceIcon(source: route!.source, radius: 20),
+                        SourceIcon(source: route.source, radius: 20),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: _metaItem('Distance', '${route!.distanceKm.toStringAsFixed(0)} km'),
+                          child: _metaItem('Distance', '${route.distanceKm.toStringAsFixed(0)} km'),
                         ),
-                        if (route!.elevationGain != null)
+                        if (route.elevationGain != null)
                           Expanded(
-                            child: _metaItem('Elevation', '${route!.elevationGain!.toStringAsFixed(0)} m'),
+                            child: _metaItem('Elevation', '${route.elevationGain!.toStringAsFixed(0)} m'),
                           ),
                         Expanded(
-                          child: _metaItem('Type', route!.typeLabel),
+                          child: _metaItem('Type', route.typeLabel),
                         ),
                         Expanded(
-                          child: _metaItem('Surface', route!.surfaceClass),
+                          child: _metaItem('Surface', route.surfaceClass),
                         ),
                       ],
                     ),
-                    if (route!.externalUrl != null) ...[
+                    // Speed override + start time picker
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text('Speed: ', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                        IconButton(
+                          icon: const Icon(Icons.remove_circle_outline, size: 20),
+                          onPressed: _speedMultiplier > _minMultiplier
+                              ? () => _adjustSpeed(-_step)
+                              : null,
+                          tooltip: 'Slower',
+                        ),
+                        Text(
+                          '${route.predictedSpeedKmh?.toStringAsFixed(0) ?? "—"} km/h '
+                          '(${_speedMultiplier.toStringAsFixed(2)}x)',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline, size: 20),
+                          onPressed: _speedMultiplier < _maxMultiplier
+                              ? () => _adjustSpeed(_step)
+                              : null,
+                          tooltip: 'Faster',
+                        ),
+                      ],
+                    ),
+                    if (route.speedConfidence != null)
+                      Text(
+                        'Confidence: ${route.speedConfidence}',
+                        style: const TextStyle(fontSize: 11, color: Colors.grey),
+                        textAlign: TextAlign.center,
+                      ),
+                    const SizedBox(height: 8),
+                    // Start time picker
+                    OutlinedButton.icon(
+                      onPressed: _pickStartTime,
+                      icon: const Icon(Icons.schedule, size: 18),
+                      label: Text(
+                        'Start: ${_startTime.day}/${_startTime.month} ${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}',
+                      ),
+                    ),
+                    if (route.externalUrl != null) ...[
                       const SizedBox(height: 12),
                       SizedBox(
                         width: double.infinity,
@@ -91,26 +238,90 @@ class RouteDetailScreen extends StatelessWidget {
             ),
             const SizedBox(height: 16),
           ],
-          // Weather section (only when window available)
+
+          // Time-aware ride score section
+          if (route != null) ...[
+            if (_loadingScore)
+              const Center(child: Padding(
+                padding: EdgeInsets.all(24),
+                child: CircularProgressIndicator(),
+              )),
+            if (_scoreError != null)
+              Card(
+                color: Colors.red.withValues(alpha: 0.1),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text('Score error: $_scoreError', style: const TextStyle(color: Colors.red)),
+                ),
+              ),
+            if (_rideScore != null) ...[
+              // Overall score header
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      ScoreBadge(score: _rideScore!.overallScore, size: 72),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Ride score',
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${_rideScore!.totalDurationHours.toStringAsFixed(1)}h ride · '
+                              '${_rideScore!.predictedSpeedKmh.toStringAsFixed(0)} km/h',
+                              style: TextStyle(color: Colors.grey[600]),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              // Segment breakdown
+              const Text(
+                'Segment conditions',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              ..._rideScore!.segments.map((seg) => _segmentRow(seg)),
+            ],
+          ],
+
+          // Legacy weather window section (if available)
           if (window != null) ...[
-            // Score header
+            const SizedBox(height: 16),
+            const Divider(),
+            const SizedBox(height: 16),
+            const Text(
+              'Slot weather',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
             Row(
               children: [
-                ScoreBadge(score: window!.score, size: 72),
+                ScoreBadge(score: window.score, size: 72),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${window!.day} · ${window!.timeRange}',
+                        '${window.day} · ${window.timeRange}',
                         style: const TextStyle(fontSize: 16),
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        window!.flags.isEmpty
+                        window.flags.isEmpty
                             ? 'Good riding conditions'
-                            : window!.flags.join(' · '),
+                            : window.flags.join(' · '),
                         style: TextStyle(color: Colors.grey[600]),
                       ),
                     ],
@@ -119,7 +330,6 @@ class RouteDetailScreen extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 24),
-            // Metric tiles
             GridView.count(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -128,98 +338,112 @@ class RouteDetailScreen extends StatelessWidget {
               crossAxisSpacing: 12,
               childAspectRatio: 2.5,
               children: [
-                _metricTile(
-                  'Rain',
-                  '${window!.precipProb ?? 0}%',
-                  Icons.water_drop,
-                  _rainColor(window!),
-                ),
-                _metricTile(
-                  'Wind',
-                  '${window!.windKmh?.toStringAsFixed(0) ?? "—"} km/h',
-                  Icons.air,
-                  _windColor(window!.windKmh, window!.gustKmh),
-                ),
-                _metricTile(
-                  'Temp',
-                  '${window!.tempC?.toStringAsFixed(0) ?? "—"}°C',
-                  Icons.thermostat,
-                  _tempColor(window!.tempC),
-                ),
-                _metricTile(
-                  'Gusts',
-                  '${window!.gustKmh?.toStringAsFixed(0) ?? "—"} km/h',
-                  Icons.storm,
-                  _gustColor(window!.gustKmh),
-                ),
+                _metricTile('Rain', '${window.precipProb ?? 0}%', Icons.water_drop, _rainColor(window)),
+                _metricTile('Wind', '${window.windKmh?.toStringAsFixed(0) ?? "—"} km/h', Icons.air, _windColor(window.windKmh, window.gustKmh)),
+                _metricTile('Temp', '${window.tempC?.toStringAsFixed(0) ?? "—"}°C', Icons.thermostat, _tempColor(window.tempC)),
+                _metricTile('Gusts', '${window.gustKmh?.toStringAsFixed(0) ?? "—"} km/h', Icons.storm, _gustColor(window.gustKmh)),
               ],
             ),
-            const SizedBox(height: 24),
-            // Hourly chart
-            const Text(
-              'Hourly score',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 200,
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: LineChart(
-                    LineChartData(
-                      lineBarsData: [
-                        LineChartBarData(
-                          spots: [
-                            const FlSpot(0, 7),
-                            const FlSpot(1, 8),
-                            FlSpot(2, window!.score),
-                            const FlSpot(3, 6),
-                          ],
-                          isCurved: true,
-                          color: Colors.blue,
-                          barWidth: 3,
-                        ),
-                      ],
-                      titlesData: FlTitlesData(
-                        bottomTitles: AxisTitles(
-                          sideTitles: SideTitles(
-                            showTitles: true,
-                            interval: 1,
-                            getTitlesWidget: (value, meta) {
-                              final hour = window!.slotStart.hour + value.toInt();
-                              return Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Text(
-                                  '${hour % 24}h',
-                                  style: const TextStyle(fontSize: 10),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                        leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                        topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                        rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                      ),
-                      gridData: const FlGridData(show: false),
-                      borderData: FlBorderData(show: false),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ] else ...[
+          ] else if (route == null) ...[
             const Center(
               child: Padding(
                 padding: EdgeInsets.all(32),
-                child: Text('No upcoming weather windows for this route'),
+                child: Text('No route data available'),
               ),
             ),
           ],
         ],
       ),
     );
+  }
+
+  Widget _segmentRow(SegmentScore seg) {
+    final hour = seg.arrivalTime.hour.toString().padLeft(2, '0');
+    final min = seg.arrivalTime.minute.toString().padLeft(2, '0');
+    return Card(
+      margin: const EdgeInsets.only(bottom: 4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 48,
+              child: Text(
+                '$hour:$min',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+            ),
+            const SizedBox(width: 8),
+            // Weather condition icon
+            if (seg.weatherCode != null)
+              Icon(
+                _weatherIcon(seg.weatherCode!),
+                size: 20,
+                color: _weatherColor(seg.weatherCode!),
+              ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Row(
+                children: [
+                  if (seg.tempC != null) ...[
+                    Icon(Icons.thermostat, size: 16, color: _tempColor(seg.tempC)),
+                    const SizedBox(width: 2),
+                    Text('${seg.tempC!.toStringAsFixed(0)}°', style: const TextStyle(fontSize: 12)),
+                    const SizedBox(width: 8),
+                  ],
+                  if (seg.precipProb != null && seg.precipProb! > 0) ...[
+                    Icon(Icons.water_drop, size: 16, color: _rainColorFromProb(seg.precipProb)),
+                    const SizedBox(width: 2),
+                    Text('${seg.precipProb}%', style: const TextStyle(fontSize: 12)),
+                    const SizedBox(width: 8),
+                  ],
+                  if (seg.windKmh != null && seg.windKmh! > 0) ...[
+                    Icon(Icons.air, size: 16, color: seg.windKmh! > 25 ? Colors.orange : Colors.grey[600]),
+                    const SizedBox(width: 2),
+                    Text('${seg.windKmh!.round()} km/h', style: const TextStyle(fontSize: 12)),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+            ScoreBadge(score: seg.score, size: 32),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // Open-Meteo weather code to icon mapping
+  IconData _weatherIcon(int code) {
+    if (code == 0) return Icons.wb_sunny; // Clear sky
+    if (code == 1 || code == 2) return Icons.cloud_queue; // Partly cloudy
+    if (code == 3) return Icons.cloud; // Overcast
+    if (code == 45 || code == 48) return Icons.foggy; // Fog
+    if (code >= 51 && code <= 57) return Icons.grain; // Drizzle
+    if (code >= 61 && code <= 67) return Icons.water_drop; // Rain
+    if (code >= 71 && code <= 77) return Icons.ac_unit; // Snow
+    if (code >= 80 && code <= 82) return Icons.umbrella; // Rain showers
+    if (code == 85 || code == 86) return Icons.ac_unit; // Snow showers
+    if (code >= 95) return Icons.thunderstorm; // Thunderstorm
+    return Icons.cloud;
+  }
+
+  Color _weatherColor(int code) {
+    if (code == 0) return Colors.orange; // Clear
+    if (code <= 3) return Colors.blueGrey; // Cloudy
+    if (code == 45 || code == 48) return Colors.grey; // Fog
+    if (code >= 51 && code <= 67) return Colors.blue; // Drizzle/Rain
+    if (code >= 71 && code <= 77) return Colors.lightBlue; // Snow
+    if (code >= 80 && code <= 86) return Colors.blue; // Showers
+    if (code >= 95) return Colors.purple; // Thunderstorm
+    return Colors.grey;
+  }
+
+  Color _rainColorFromProb(int? prob) {
+    if (prob == null) return Colors.grey;
+    if (prob < 30) return Colors.green;
+    if (prob <= 50) return Colors.orange;
+    return Colors.red;
   }
 
   // #59: Colour thresholds
@@ -246,11 +470,7 @@ class RouteDetailScreen extends StatelessWidget {
   }
 
   Color _rainColor(WeatherWindow w) {
-    final prob = w.precipProb ?? 0;
-    // Simplified: green if dry or low chance, amber if moderate, red if high
-    if (prob < 30) return Colors.green;
-    if (prob <= 50) return Colors.orange;
-    return Colors.red;
+    return _rainColorFromProb(w.precipProb);
   }
 
   Widget _metaItem(String label, String value) {

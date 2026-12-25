@@ -57,6 +57,19 @@ class RouteCard extends StatelessWidget {
                           _iconLabel(Icons.near_me, '${distanceFromUserKm!.toStringAsFixed(0)}km away'),
                       ],
                     ),
+                    if (window != null) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(Icons.schedule, size: 14, color: Colors.grey[600]),
+                          const SizedBox(width: 2),
+                          Text(
+                            'Best: ${_shortTime(window!) }',
+                            style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                          ),
+                        ],
+                      ),
+                    ],
                     if (window != null && window!.flags.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Wrap(
@@ -96,5 +109,15 @@ class RouteCard extends StatelessWidget {
         Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
       ],
     );
+  }
+
+  String _shortTime(WeatherWindow w) {
+    String format(int hour) {
+      if (hour == 0) return '12am';
+      if (hour < 12) return '$hour am';
+      if (hour == 12) return '12pm';
+      return '${hour - 12}pm';
+    }
+    return '${format(w.slotStart.hour)}–${format(w.slotEnd.hour)}';
   }
 }
