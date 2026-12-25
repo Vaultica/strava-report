@@ -39,15 +39,41 @@ class ApiClient {
         .toList();
   }
 
-  Future<List<RouteSummary>> getRoutes({double speedMultiplier = 1.0}) async {
-    final uri = Uri.parse('$baseUrl/routes').replace(
-      queryParameters: {'speed_multiplier': speedMultiplier.toString()},
-    );
+  Future<List<RouteSummary>> getRoutes({double speedMultiplier = 1.0, double? lat, double? lon, double? radiusKm}) async {
+    final params = <String, String>{
+      'speed_multiplier': speedMultiplier.toString(),
+    };
+    if (lat != null) params['lat'] = lat.toString();
+    if (lon != null) params['lon'] = lon.toString();
+    if (radiusKm != null) params['radius_km'] = radiusKm.toString();
+    final uri = Uri.parse('$baseUrl/routes').replace(queryParameters: params);
     final resp = await http.get(uri, headers: _headers);
     if (resp.statusCode != 200) throw Exception('Failed: ${resp.body}');
     return (jsonDecode(resp.body) as List)
         .map((e) => RouteSummary.fromJson(e as Map<String, dynamic>))
         .toList();
+  }
+
+  /// Geocode a place name using Nominatim (OpenStreetMap).
+  /// Returns (lat, lon, displayName) or null if not found.
+  Future<(double, double, String)?> geocodePlace(String query) async {
+    final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
+      'q': query,
+      'format': 'json',
+      'limit': '1',
+    });
+    final resp = await http.get(uri, headers: {'User-Agent': 'RideCast/1.0'});
+    if (resp.statusCode != 200) return null;
+    final data = jsonDecode(resp.body) as List;
+    if (data.isEmpty) return null;
+    final first = data[0] as Map<String, dynamic>;
+    final importance = (first['importance'] as num?)?.toDouble() ?? 0;
+    if (importance < 0.25) return null;
+    return (
+      double.parse(first['lat'] as String),
+      double.parse(first['lon'] as String),
+      first['display_name'] as String? ?? query,
+    );
   }
 
   Future<List<Alert>> getAlerts() async {

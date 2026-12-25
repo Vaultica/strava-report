@@ -84,8 +84,17 @@ def get_route_windows(route_id: str, day: str = None) -> list[dict]:
     return query(sql)
 
 
-def get_routes(speed_multiplier: float = 1.0) -> list[dict]:
-    """All routes with their best upcoming window and predicted speed."""
+def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = None, radius_km: float = None) -> list[dict]:
+    """All routes with their best upcoming window and predicted speed.
+
+    If lat/lon/radius_km are provided, filters to routes within radius_km
+    of the given point using the route_geog geography column.
+    """
+    geo_filter = ""
+    if lat is not None and lon is not None and radius_km is not None:
+        radius_m = radius_km * 1000
+        geo_filter = f"AND ST_DWITHIN(r.route_geog, ST_GEOGPOINT({lon}, {lat}), {radius_m})"
+
     sql = f"""
     WITH best_windows AS (
       SELECT
@@ -140,6 +149,7 @@ def get_routes(speed_multiplier: float = 1.0) -> list[dict]:
       ON ps.route_key = r.route_key
     LEFT JOIN best_windows w
       ON w.route_id = r.route_key AND w.rn = 1
+    WHERE 1=1 {geo_filter}
     ORDER BY w.score DESC NULLS LAST
     """
     return query(sql)
