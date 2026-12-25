@@ -1,6 +1,7 @@
 """BigQuery client and queries for the weather API."""
 
 import os
+from datetime import datetime, timedelta, timezone
 from google.cloud import bigquery
 
 PROJECT_ID = 'secret-compass-181513'
@@ -159,3 +160,126 @@ def get_alerts() -> list[dict]:
     LIMIT 100
     """
     return query(sql)
+
+
+def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float = 1.0) -> dict:
+    """Time-aware ride score for a route given a start time.
+
+    Computes when the rider reaches each of the 5 route segments based on
+    predicted speed, looks up weather at each arrival, scores each segment,
+    and returns a weighted overall score with per-segment breakdown.
+    """
+    # Fetch route info: distance and predicted speed
+    route_sql = f"""
+    SELECT
+        r.route_key,
+        r.distance_km,
+        ps.predicted_speed_kmh,
+        ps.speed_confidence
+    FROM `{PROJECT_ID}.{DATASET}.routes_features` r
+    LEFT JOIN `{PROJECT_ID}.{DATASET}.route_predicted_speed` ps
+      ON ps.route_key = r.route_key
+    WHERE r.route_key = '{route_id}'
+    """
+    route_rows = query(route_sql)
+    if not route_rows:
+        return {'error': 'Route not found'}
+    route = route_rows[0]
+
+    distance_km = route['distance_km']
+    base_speed = route.get('predicted_speed_kmh') or 20.0  # fallback 20 km/h
+    effective_speed = base_speed * speed_multiplier
+    total_hours = distance_km / effective_speed if effective_speed > 0 else 1.0
+
+    # Fetch all weather forecasts for this route (all 5 segments)
+    weather_sql = f"""
+    SELECT
+        segment_index,
+        forecast_time,
+        temp_c,
+        precip_prob,
+        precip_mm,
+        wind_kmh,
+        gust_kmh
+    FROM `{PROJECT_ID}.{DATASET}.stg_weather__hourly`
+    WHERE route_id = '{route_id}'
+      AND forecast_time >= TIMESTAMP('{start_time.isoformat()}')
+      AND forecast_time <= TIMESTAMP_ADD(TIMESTAMP('{start_time.isoformat()}'), INTERVAL {int(total_hours * 3600) + 7200} SECOND)
+    ORDER BY segment_index, forecast_time
+    """
+    weather_rows = query(weather_sql)
+
+    # Group weather by segment
+    weather_by_segment: dict[int, list[dict]] = {}
+    for row in weather_rows:
+        seg = row['segment_index']
+        weather_by_segment.setdefault(seg, []).append(row)
+
+    # For each segment, find forecast closest to arrival time and score it
+    segments = []
+    total_weighted_score = 0.0
+    total_weight = 0.0
+
+    for seg_idx in range(5):
+        # Arrival time at this segment: segment_idx/4 of total duration
+        fraction = seg_idx / 4.0
+        arrival = start_time + timedelta(hours=total_hours * fraction)
+
+        forecasts = weather_by_segment.get(seg_idx, [])
+        if not forecasts:
+            continue
+
+        # Find forecast closest to arrival time
+        closest = min(forecasts, key=lambda f: abs((f['forecast_time'] - arrival).total_seconds()))
+
+        # Score using same formula as route_weather_windows
+        temp_c = closest.get('temp_c') or 15.0
+        precip_prob = closest.get('precip_prob') or 0
+        precip_mm = closest.get('precip_mm') or 0.0
+        wind_kmh = closest.get('wind_kmh') or 0.0
+        gust_kmh = closest.get('gust_kmh') or 0.0
+
+        temp_penalty = 0.0
+        if temp_c < 10:
+            temp_penalty = (10 - temp_c) * 0.8
+        elif temp_c > 20:
+            temp_penalty = (temp_c - 20) * 0.4
+
+        raw_score = (
+            10
+            - 0.06 * precip_prob
+            - 2.0 * precip_mm
+            - 0.10 * max(0, wind_kmh - 15)
+            - 0.15 * max(0, gust_kmh - 30)
+            - temp_penalty
+        )
+        score = max(0, min(10, raw_score))
+
+        # Weight: each segment is 1/5 of the journey (equal weights)
+        weight = 1.0 / 5.0
+        total_weighted_score += score * weight
+        total_weight += weight
+
+        segments.append({
+            'segment_index': seg_idx,
+            'arrival_time': arrival.isoformat(),
+            'forecast_time': closest['forecast_time'].isoformat(),
+            'score': round(score, 2),
+            'temp_c': temp_c,
+            'precip_prob': precip_prob,
+            'precip_mm': precip_mm,
+            'wind_kmh': wind_kmh,
+            'gust_kmh': gust_kmh,
+        })
+
+    overall_score = round(total_weighted_score / total_weight, 2) if total_weight > 0 else 0.0
+
+    return {
+        'route_id': route_id,
+        'start_time': start_time.isoformat(),
+        'total_duration_hours': round(total_hours, 2),
+        'predicted_speed_kmh': round(effective_speed, 1),
+        'speed_confidence': route.get('speed_confidence'),
+        'overall_score': overall_score,
+        'segments': segments,
+    }

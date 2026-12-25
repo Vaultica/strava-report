@@ -44,3 +44,25 @@ class Alert(BaseModel):
     score: float
     created_at: datetime
     notified_at: Optional[datetime] = None
+
+
+class SegmentScore(BaseModel):
+    segment_index: int
+    arrival_time: str
+    forecast_time: str
+    score: float
+    temp_c: Optional[float] = None
+    precip_prob: Optional[int] = None
+    precip_mm: Optional[float] = None
+    wind_kmh: Optional[float] = None
+    gust_kmh: Optional[float] = None
+
+
+class RideScore(BaseModel):
+    route_id: str
+    start_time: str
+    total_duration_hours: float
+    predicted_speed_kmh: float
+    speed_confidence: Optional[str] = None
+    overall_score: float
+    segments: list[SegmentScore]
