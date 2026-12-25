@@ -360,21 +360,11 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${window.day} · ${window.timeRange}',
-                  style: const TextStyle(fontSize: 16),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  window.flags.isEmpty
-                      ? 'Good riding conditions'
-                      : window.flags.join(' · '),
-                  style: TextStyle(color: Colors.grey[600]),
-                ),
-              ],
+            Text(
+              window.flags.isEmpty
+                  ? 'Good riding conditions'
+                  : window.flags.join(' · '),
+              style: TextStyle(color: Colors.grey[600]),
             ),
             const SizedBox(height: 24),
             GridView.count(

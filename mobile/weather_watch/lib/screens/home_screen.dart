@@ -364,16 +364,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           // Windows grouped by day
           for (final day in days) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text(
-                day,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                ),
-              ),
-            ),
             ...byDay[day]!.map((w) {
               final route = _findRoute(w.routeId);
               return RouteCard(
