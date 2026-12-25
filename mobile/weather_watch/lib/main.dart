@@ -1,5 +1,6 @@
-// Weather Window Watch — app entry point.
+// RideCast — app entry point.
 
+import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:geolocator/geolocator.dart';
@@ -7,8 +8,9 @@ import 'api_client.dart';
 import 'models.dart';
 import 'mock_data.dart';
 import 'screens/home_screen.dart';
-import 'screens/routes_screen.dart';
 import 'screens/alerts_screen.dart';
+import 'widgets/filter_sheet.dart';
+import 'widgets/ridecast_logo.dart';
 
 void main() => runApp(const WeatherWatchApp());
 
@@ -18,8 +20,8 @@ class WeatherWatchApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Weather Window Watch',
-      theme: ThemeData(colorScheme: .fromSeed(seedColor: Colors.green)),
+      title: 'RideCast',
+      theme: ThemeData(colorScheme: .fromSeed(seedColor: Colors.blue)),
       home: const MainScreen(),
     );
   }
@@ -34,9 +36,12 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   int _index = 0;
-  bool _isMock = true;
   String _apiKey = '';
+  FilterState _filters = const FilterState();
   final String _baseUrl = 'https://weather-api-759946514926.europe-west2.run.app';
+
+  // Build-time flag: flutter run --dart-define=USE_MOCK=true
+  bool get _useMock => bool.fromEnvironment('USE_MOCK');
 
   List<WeatherWindow> _windows = [];
   List<RouteSummary> _routes = [];
@@ -47,8 +52,12 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void initState() {
     super.initState();
-    _loadPrefs();
-    _loadData();
+    _init();
+  }
+
+  Future<void> _init() async {
+    await _loadPrefs();
+    await _loadData();
     _getLocation();
   }
 
@@ -71,24 +80,36 @@ class _MainScreenState extends State<MainScreen> {
 
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _isMock = prefs.getBool('is_mock') ?? true;
-      _apiKey = prefs.getString('api_key') ?? '';
-    });
+    _apiKey = prefs.getString('api_key') ?? '';
+    final filtersJson = prefs.getString('filters');
+    if (filtersJson != null) {
+      _filters = FilterState.fromJson(jsonDecode(filtersJson));
+    }
+    // Prompt for API key on first launch if not in mock mode
+    if (!_useMock && _apiKey.isEmpty && mounted) {
+      final key = await _promptApiKey();
+      if (key != null && key.isNotEmpty) {
+        _apiKey = key;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('api_key', key);
+      }
+    }
   }
 
-  Future<void> _toggleMock() async {
-    if (_isMock && _apiKey.isEmpty) {
-      final key = await _promptApiKey();
-      if (key == null || key.isEmpty) return;
-      _apiKey = key;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('api_key', key);
-    }
+  Future<void> _saveFilters() async {
     final prefs = await SharedPreferences.getInstance();
-    setState(() => _isMock = !_isMock);
-    await prefs.setBool('is_mock', _isMock);
-    _loadData();
+    await prefs.setString('filters', jsonEncode(_filters.toJson()));
+  }
+
+  Future<void> _openFilterSheet() async {
+    final result = await showModalBottomSheet<FilterState>(
+      context: context,
+      builder: (_) => FilterSheet(initial: _filters),
+    );
+    if (result != null) {
+      setState(() => _filters = result);
+      await _saveFilters();
+    }
   }
 
   Future<String?> _promptApiKey() async {
@@ -122,7 +143,7 @@ class _MainScreenState extends State<MainScreen> {
 
   Future<void> _loadData() async {
     setState(() => _loading = true);
-    if (_isMock) {
+    if (_useMock) {
       setState(() {
         _windows = mockWindows;
         _routes = mockRoutes;
@@ -165,18 +186,40 @@ class _MainScreenState extends State<MainScreen> {
         windows: _windows,
         routes: _routes,
         userPosition: _userPosition,
-        isMock: _isMock,
-        onToggleMock: _toggleMock,
+        filters: _filters,
+        onFiltersChanged: (f) => setState(() {
+          _filters = f;
+          _saveFilters();
+        }),
+        onOpenFilterSheet: _openFilterSheet,
         onRefresh: _loadData,
       ),
-      RoutesScreen(routes: _routes, userPosition: _userPosition),
       AlertsScreen(alerts: _alerts),
     ];
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Weather Window Watch'),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const RideCastLogo(size: 28),
+            const SizedBox(width: 8),
+            const Text(
+              'RideCast',
+              style: TextStyle(
+                fontFamily: 'Quicksand',
+                fontWeight: FontWeight.w500,
+                letterSpacing: 1,
+              ),
+            ),
+          ],
+        ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.filter_list),
+            onPressed: _openFilterSheet,
+            tooltip: 'Filters',
+          ),
           if (_loading)
             const Padding(
               padding: EdgeInsets.all(16),
@@ -196,7 +239,6 @@ class _MainScreenState extends State<MainScreen> {
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.calendar_today), label: 'This Week'),
-          NavigationDestination(icon: Icon(Icons.route), label: 'Routes'),
           NavigationDestination(icon: Icon(Icons.notifications), label: 'Alerts'),
         ],
       ),

@@ -1,5 +1,5 @@
 name: weather_watch
-description: "Weather Window Watch — iOS companion app"
+description: "RideCast — iOS companion app"
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -25,3 +25,12 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icons/
+  fonts:
+    - family: Quicksand
+      fonts:
+        - asset: assets/fonts/Quicksand-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Quicksand-Bold.ttf
+          weight: 700
