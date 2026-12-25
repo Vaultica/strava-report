@@ -532,7 +532,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
           leftTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
-              reservedSize: 40,
+              reservedSize: 56,
               getTitlesWidget: (value, meta) {
                 return Text('${value.toInt()}m', style: const TextStyle(fontSize: 10));
               },
