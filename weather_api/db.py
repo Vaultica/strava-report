@@ -234,17 +234,18 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
         closest = min(forecasts, key=lambda f: abs((f['forecast_time'] - arrival).total_seconds()))
 
         # Score using same formula as route_weather_windows
-        temp_c = closest.get('temp_c') or 15.0
+        # Comfort zone: 15-25C, gradual penalty outside
+        temp_c = closest.get('temp_c') or 20.0
         precip_prob = closest.get('precip_prob') or 0
         precip_mm = closest.get('precip_mm') or 0.0
         wind_kmh = closest.get('wind_kmh') or 0.0
         gust_kmh = closest.get('gust_kmh') or 0.0
 
         temp_penalty = 0.0
-        if temp_c < 10:
-            temp_penalty = (10 - temp_c) * 0.8
-        elif temp_c > 20:
-            temp_penalty = (temp_c - 20) * 0.4
+        if temp_c < 15:
+            temp_penalty = (15 - temp_c) * 0.5
+        elif temp_c > 25:
+            temp_penalty = (temp_c - 25) * 0.4
 
         raw_score = (
             10
