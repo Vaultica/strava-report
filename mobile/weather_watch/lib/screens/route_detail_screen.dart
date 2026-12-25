@@ -52,9 +52,18 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   @override
   void initState() {
     super.initState();
-    // Default start time to the window's slot start if available
+    // Default start time: 9am on the window's day if it's in the future,
+    // otherwise the window's slot start.
     if (widget.window != null) {
-      _startTime = widget.window!.slotStart;
+      final slotStart = widget.window!.slotStart;
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final slotDay = DateTime(slotStart.year, slotStart.month, slotStart.day);
+      if (slotDay.isAfter(today)) {
+        _startTime = DateTime(slotStart.year, slotStart.month, slotStart.day, 9, 0);
+      } else {
+        _startTime = slotStart;
+      }
     }
     _initApi();
   }
