@@ -82,8 +82,8 @@ def get_route_windows(route_id: str, day: str = None) -> list[dict]:
     return query(sql)
 
 
-def get_routes() -> list[dict]:
-    """All routes with their best upcoming window."""
+def get_routes(speed_multiplier: float = 1.0) -> list[dict]:
+    """All routes with their best upcoming window and predicted speed."""
     sql = f"""
     WITH best_windows AS (
       SELECT
@@ -115,6 +115,8 @@ def get_routes() -> list[dict]:
         r.start_lng,
         r.type_label,
         r.surface_class,
+        round(ps.predicted_speed_kmh * {speed_multiplier}, 1) as predicted_speed_kmh,
+        ps.speed_confidence,
         IF(w.route_id IS NULL, NULL,
           STRUCT(
             w.route_id,
@@ -132,6 +134,8 @@ def get_routes() -> list[dict]:
           )
         ) as best_window
     FROM `{PROJECT_ID}.{DATASET}.routes_features` r
+    LEFT JOIN `{PROJECT_ID}.{DATASET}.route_predicted_speed` ps
+      ON ps.route_key = r.route_key
     LEFT JOIN best_windows w
       ON w.route_id = r.route_key AND w.rn = 1
     ORDER BY w.score DESC NULLS LAST

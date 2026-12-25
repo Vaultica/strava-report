@@ -45,3 +45,16 @@ models:
     description: >
       Alert rows emitted when a weather window crosses a rule threshold
       (v1: score >= 8 on a weekend morning). Table materialized by dbt.
+
+  - name: user_speed_profile
+    description: >
+      Median riding speed per (distance, elevation) bucket derived from ride
+      history. Buckets with < 3 rides are excluded; global median is the
+      fallback. Foundation for time-aware route scoring (issue #50).
+
+  - name: route_predicted_speed
+    description: >
+      Predicted riding speed per route, joined from user_speed_profile on
+      distance + elevation buckets. Outputs predicted_speed_kmh and
+      speed_confidence (high/medium/low). Foundation for time-aware route
+      scoring (issue #50).

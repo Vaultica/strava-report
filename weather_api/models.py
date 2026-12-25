@@ -31,6 +31,8 @@ class RouteSummary(BaseModel):
     start_lng: Optional[float] = None
     type_label: str
     surface_class: str
+    predicted_speed_kmh: Optional[float] = None
+    speed_confidence: Optional[str] = None
     best_window: Optional[WeatherWindow] = None
 
 

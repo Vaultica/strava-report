@@ -39,8 +39,10 @@ class ApiClient {
         .toList();
   }
 
-  Future<List<RouteSummary>> getRoutes() async {
-    final uri = Uri.parse('$baseUrl/routes');
+  Future<List<RouteSummary>> getRoutes({double speedMultiplier = 1.0}) async {
+    final uri = Uri.parse('$baseUrl/routes').replace(
+      queryParameters: {'speed_multiplier': speedMultiplier.toString()},
+    );
     final resp = await http.get(uri, headers: _headers);
     if (resp.statusCode != 200) throw Exception('Failed: ${resp.body}');
     return (jsonDecode(resp.body) as List)

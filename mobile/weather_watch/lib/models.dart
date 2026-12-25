@@ -64,6 +64,8 @@ class RouteSummary {
   final double? startLng;
   final String typeLabel;
   final String surfaceClass;
+  final double? predictedSpeedKmh;
+  final String? speedConfidence;
   final WeatherWindow? bestWindow;
 
   RouteSummary({
@@ -77,6 +79,8 @@ class RouteSummary {
     this.startLng,
     required this.typeLabel,
     required this.surfaceClass,
+    this.predictedSpeedKmh,
+    this.speedConfidence,
     this.bestWindow,
   });
 
@@ -91,6 +95,8 @@ class RouteSummary {
         startLng: (json['start_lng'] as num?)?.toDouble(),
         typeLabel: json['type_label'] as String,
         surfaceClass: json['surface_class'] as String,
+        predictedSpeedKmh: (json['predicted_speed_kmh'] as num?)?.toDouble(),
+        speedConfidence: json['speed_confidence'] as String?,
         bestWindow: json['best_window'] != null
             ? WeatherWindow.fromJson(json['best_window'] as Map<String, dynamic>)
             : null,
