@@ -39,7 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
   static const int _defaultStartHour = 9;
 
   // Near-me radius in km
-  static const double _nearMeRadiusKm = 100;
+  static const double _nearMeRadiusKm = 50;
 
   List<WeatherWindow> _filterWindows() {
     final now = DateTime.now();
