@@ -33,7 +33,8 @@ models:
   - name: stg_weather__hourly
     description: >
       Staging view: deduplicated hourly weather forecasts from raw_hourly_forecast,
-      joined with route metadata. Written only by dbt.
+      joined with route metadata. Includes segment_index (0-4: start, 25%, 50%,
+      75%, end) for multi-point sampling. Written only by dbt.
 
   - name: route_weather_windows
     description: >

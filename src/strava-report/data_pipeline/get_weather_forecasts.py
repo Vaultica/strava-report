@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Fetch weather forecasts from Open-Meteo for all routes and land into BigQuery.
 
-For each route, determines a representative location (midpoint if >50km,
-else start point), batches routes by location cell (~0.1 degree grid),
-fetches hourly forecast from Open-Meteo, and appends to raw_hourly_forecast.
+For each route, samples 5 points along the route (start, 25%, 50%, 75%, end),
+batches by location cell (~0.1 degree grid), fetches hourly forecast from
+Open-Meteo, and appends to raw_hourly_forecast with a segment_index (0-4).
+
+Multi-point sampling is the foundation for time-aware route scoring (issue #50).
 """
 
 import argparse
@@ -24,9 +26,9 @@ ROUTES_TABLE = f'{PROJECT_ID}.{DATASET}.routes_features'
 DESTINATION_TABLE = f'{PROJECT_ID}.{DATASET}.raw_hourly_forecast'
 
 OPEN_METEO_BASE = 'https://api.open-meteo.com/v1/forecast'
-MIDPOINT_THRESHOLD_KM = 50.0
 CELL_PRECISION = 1  # ~0.1 degree grid (~11km)
 TIMEOUT_S = 30
+SEGMENT_COUNT = 5  # start, 25%, 50%, 75%, end
 
 HOURLY_FIELDS = (
     'temperature_2m,precipitation,precipitation_probability,'
@@ -35,6 +37,7 @@ HOURLY_FIELDS = (
 
 TABLE_SCHEMA = [
     {'name': 'route_id', 'type': 'STRING'},
+    {'name': 'segment_index', 'type': 'INTEGER'},
     {'name': 'location_lat', 'type': 'FLOAT'},
     {'name': 'location_lon', 'type': 'FLOAT'},
     {'name': 'forecast_time', 'type': 'TIMESTAMP'},
@@ -85,36 +88,36 @@ def get_routes():
     return gbq.read_gbq(query, project_id=PROJECT_ID)
 
 
-def compute_midpoint(coords_json):
-    """Compute midpoint from coords_json (array of [lat, lon] pairs)."""
-    if not coords_json:
-        return None
-    try:
-        coords = json.loads(coords_json)
-        if len(coords) < 2:
-            return None
-        mid_idx = len(coords) // 2
-        lat, lon = coords[mid_idx]
-        return float(lat), float(lon)
-    except (json.JSONDecodeError, IndexError, TypeError):
-        return None
+def get_route_segment_points(row):
+    """Sample SEGMENT_COUNT points along the route: start, 25%, 50%, 75%, end.
 
+    Returns a list of (lat, lon) tuples, one per segment index (0-4).
+    Falls back to the start point repeated for all segments if coords_json
+    is missing or too short.
+    """
+    coords_json = row.get('coords_json')
+    if coords_json:
+        try:
+            coords = json.loads(coords_json)
+            if len(coords) >= 2:
+                n = len(coords)
+                # Sample at 0%, 25%, 50%, 75%, 100% of the coordinate array
+                indices = [round(i * (n - 1) / (SEGMENT_COUNT - 1)) for i in range(SEGMENT_COUNT)]
+                points = []
+                for idx in indices:
+                    lat, lon = coords[idx]
+                    points.append((float(lat), float(lon)))
+                return points
+        except (json.JSONDecodeError, IndexError, TypeError, ValueError):
+            pass
 
-def get_route_location(row):
-    """Determine the weather sampling location for a route."""
-    distance_km = row.get('distance_km') or 0
-    
-    if distance_km > MIDPOINT_THRESHOLD_KM:
-        midpoint = compute_midpoint(row.get('coords_json'))
-        if midpoint:
-            return midpoint
-    
-    # Fallback to start point
+    # Fallback: use start point for all segments
     start_lat = row.get('start_lat')
     start_lng = row.get('start_lng')
     if start_lat is not None and start_lng is not None:
-        return float(start_lat), float(start_lng)
-    
+        pt = (float(start_lat), float(start_lng))
+        return [pt] * SEGMENT_COUNT
+
     return None
 
 
@@ -140,8 +143,11 @@ def fetch_open_meteo(lat, lon):
     return response.json()
 
 
-def build_rows(route_ids, lat, lon, forecast_data, ingested_at):
-    """Build BigQuery rows from Open-Meteo response."""
+def build_rows(segments, lat, lon, forecast_data, ingested_at):
+    """Build BigQuery rows from Open-Meteo response.
+
+    segments: list of dicts with route_id and segment_index.
+    """
     hourly = forecast_data.get('hourly', {})
     times = hourly.get('time', [])
     temps = hourly.get('temperature_2m', [])
@@ -150,16 +156,17 @@ def build_rows(route_ids, lat, lon, forecast_data, ingested_at):
     wind = hourly.get('wind_speed_10m', [])
     gusts = hourly.get('wind_gusts_10m', [])
     codes = hourly.get('weather_code', [])
-    
+
     rows = []
     for i, time_str in enumerate(times):
         # Open-Meteo returns local time; convert to UTC timestamp
         forecast_time = datetime.fromisoformat(time_str).replace(
             tzinfo=timezone.utc
         )
-        for route_id in route_ids:
+        for seg in segments:
             rows.append({
-                'route_id': route_id,
+                'route_id': seg['route_id'],
+                'segment_index': seg['segment_index'],
                 'location_lat': lat,
                 'location_lon': lon,
                 'forecast_time': forecast_time,
@@ -179,10 +186,10 @@ def load_to_bigquery(rows, replace=False):
     if not rows:
         print('No rows to load.')
         return
-    
+
     df = pd.DataFrame(rows)
     client = bigquery.Client(project=PROJECT_ID)
-    
+
     job_config = bigquery.LoadJobConfig(
         schema=TABLE_SCHEMA,
         write_disposition=(
@@ -190,7 +197,7 @@ def load_to_bigquery(rows, replace=False):
             if replace else bigquery.WriteDisposition.WRITE_APPEND
         ),
     )
-    
+
     job = client.load_table_from_dataframe(
         df, DESTINATION_TABLE, job_config=job_config
     )
@@ -200,47 +207,53 @@ def load_to_bigquery(rows, replace=False):
 
 def main():
     args = parse_arguments()
-    
+
     print(f'Fetching routes from {ROUTES_TABLE}...')
     routes_df = get_routes()
     print(f'Found {len(routes_df)} routes with location data.')
-    
+
     if args.max_routes > 0:
         routes_df = routes_df.head(args.max_routes)
         print(f'Limiting to {args.max_routes} routes.')
-    
-    # Group routes by location cell
-    cell_routes = defaultdict(list)
+
+    # Group (route, segment) pairs by location cell for batching.
+    # Each route contributes SEGMENT_COUNT points, each in its own cell.
+    cell_segments = defaultdict(list)
     cell_coords = {}
-    
+
     for _, row in routes_df.iterrows():
-        location = get_route_location(row)
-        if not location:
+        points = get_route_segment_points(row)
+        if not points:
             continue
-        lat, lon = location
-        cell = location_cell(lat, lon)
-        cell_routes[cell].append(row['route_key'])
-        cell_coords[cell] = (lat, lon)
-    
-    print(f'Grouped into {len(cell_routes)} unique location cells.')
-    
+        route_id = row['route_key']
+        for seg_idx, (lat, lon) in enumerate(points):
+            cell = location_cell(lat, lon)
+            cell_segments[cell].append({
+                'route_id': route_id,
+                'segment_index': seg_idx,
+            })
+            cell_coords[cell] = (lat, lon)
+
+    print(f'Grouped into {len(cell_segments)} unique location cells '
+          f'({sum(len(v) for v in cell_segments.values())} route-segments).')
+
     # Fetch weather for each cell
     all_rows = []
     ingested_at = datetime.now(timezone.utc)
-    
-    for i, (cell, route_ids) in enumerate(cell_routes.items(), 1):
+
+    for i, (cell, segments) in enumerate(cell_segments.items(), 1):
         lat, lon = cell_coords[cell]
-        print(f'[{i}/{len(cell_routes)}] Fetching {lat:.4f},{lon:.4f} '
-              f'({len(route_ids)} routes)...')
-        
+        print(f'[{i}/{len(cell_segments)}] Fetching {lat:.4f},{lon:.4f} '
+              f'({len(segments)} route-segments)...')
+
         try:
             forecast = fetch_open_meteo(lat, lon)
-            rows = build_rows(route_ids, lat, lon, forecast, ingested_at)
+            rows = build_rows(segments, lat, lon, forecast, ingested_at)
             all_rows.extend(rows)
         except requests.RequestException as e:
             print(f'  ERROR: {e}')
             continue
-    
+
     print(f'Total rows to load: {len(all_rows)}')
     load_to_bigquery(all_rows, replace=args.replace)
 

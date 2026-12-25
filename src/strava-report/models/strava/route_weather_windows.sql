@@ -12,16 +12,21 @@
 --         - 0.15 * max(0, gust_kmh - 30)  (gusts above comfort)
 --         - temp_penalty(temp_c)          (0 inside 8-22C)
 --   clamp to [0, 10]
+--
+-- Uses segment_index = 2 (midpoint) for backward compatibility.
+-- TODO(issue #50 item 4): replace with time-aware scoring that uses all
+-- 5 segments weighted by predicted arrival time.
 with hourly AS (
   select
     *,
     -- Prior 24h precipitation (range-based lookback)
     sum(precip_mm) over (
-      partition by route_id
+      partition by route_id, segment_index
       order by unix_seconds(forecast_time)
       range between 86400 preceding and 3600 preceding
     ) as precip_24h
   from {{ ref('stg_weather__hourly') }}
+  where segment_index = 2  -- midpoint; item 4 will use all segments
 ),
 
 -- Assign each hour to a 3h slot (aligned to 00:00, 03:00, 06:00, ...)

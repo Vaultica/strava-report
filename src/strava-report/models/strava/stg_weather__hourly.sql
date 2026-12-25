@@ -4,10 +4,13 @@
 ) }}
 
 -- Staging: dedupe raw hourly forecasts, keep latest ingested_at per
--- (route_id, forecast_time). Cast types and join route metadata.
+-- (route_id, segment_index, forecast_time). Cast types and join route metadata.
+-- segment_index (0-4): start, 25%, 50%, 75%, end — multi-point sampling for
+-- time-aware route scoring (issue #50).
 with deduped as (
   select
     route_id,
+    segment_index,
     location_lat,
     location_lon,
     forecast_time,
@@ -20,13 +23,14 @@ with deduped as (
     ingested_at
   from {{ source('strava', 'raw_hourly_forecast') }}
   qualify row_number() over (
-    partition by route_id, forecast_time
+    partition by route_id, segment_index, forecast_time
     order by ingested_at desc
   ) = 1
 )
 
 select
   d.route_id,
+  d.segment_index,
   d.location_lat,
   d.location_lon,
   d.forecast_time,
