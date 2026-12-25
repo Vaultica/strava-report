@@ -2,117 +2,230 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>RideCast Logo Options</title>
+  <title>RideCast Logo Preview</title>
+  <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@500;700&display=swap" rel="stylesheet">
   <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
       font-family: -apple-system, sans-serif;
       padding: 40px;
       background: #f5f5f5;
     }
-    h1 { color: #333; }
+    h1 { color: #333; margin-bottom: 8px; }
+    .subtitle { color: #666; margin-bottom: 32px; }
+    h2 { color: #333; margin: 32px 0 16px; font-size: 18px; }
+
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
       gap: 24px;
-      margin-top: 24px;
     }
-    .logo-card {
+    .card {
       background: white;
       border-radius: 12px;
-      padding: 24px;
+      padding: 32px 24px;
       text-align: center;
       box-shadow: 0 2px 8px rgba(0,0,0,0.1);
     }
-    .logo-circle {
+    .label {
+      font-size: 13px;
+      color: #666;
+      margin-top: 16px;
+      font-weight: 500;
+    }
+
+    /* ===== Circular badge with triangular rays pointing outward ===== */
+    .badge-wrap {
+      position: relative;
+      width: 140px;
+      height: 140px;
+      margin: 0 auto;
+    }
+    .badge {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
       width: 80px;
       height: 80px;
       border-radius: 50%;
-      background: rgba(33, 150, 243, 0.1);
-      border: 2px solid #2196F3;
+      background: rgba(33, 150, 243, 0.08);
+      border: 3px solid #2196F3;
       display: flex;
       align-items: center;
       justify-content: center;
-      margin: 0 auto 12px;
+      z-index: 2;
     }
-    .label {
-      font-size: 14px;
-      color: #666;
+    .badge .r {
+      font-family: 'Quicksand', sans-serif;
+      font-size: 40px;
+      font-weight: 700;
+      color: #2196F3;
+      line-height: 1;
+    }
+
+    /* Triangular ray pointing outward (CSS triangle) */
+    .ray {
+      position: absolute;
+      top: 50%; left: 50%;
+      width: 0; height: 0;
+      border-left: 5px solid transparent;
+      border-right: 5px solid transparent;
+      border-bottom: 14px solid #FFB300;
+      transform-origin: 50% 100%;
+      z-index: 1;
+    }
+
+    /* Variant A: 12 triangular rays */
+    .badge-a .ray:nth-child(1)  { transform: translate(-50%, -100%) rotate(0deg)    translateY(-46px); }
+    .badge-a .ray:nth-child(2)  { transform: translate(-50%, -100%) rotate(30deg)   translateY(-46px); }
+    .badge-a .ray:nth-child(3)  { transform: translate(-50%, -100%) rotate(60deg)   translateY(-46px); }
+    .badge-a .ray:nth-child(4)  { transform: translate(-50%, -100%) rotate(90deg)   translateY(-46px); }
+    .badge-a .ray:nth-child(5)  { transform: translate(-50%, -100%) rotate(120deg)  translateY(-46px); }
+    .badge-a .ray:nth-child(6)  { transform: translate(-50%, -100%) rotate(150deg)  translateY(-46px); }
+    .badge-a .ray:nth-child(7)  { transform: translate(-50%, -100%) rotate(180deg)  translateY(-46px); }
+    .badge-a .ray:nth-child(8)  { transform: translate(-50%, -100%) rotate(210deg)  translateY(-46px); }
+    .badge-a .ray:nth-child(9)  { transform: translate(-50%, -100%) rotate(240deg)  translateY(-46px); }
+    .badge-a .ray:nth-child(10) { transform: translate(-50%, -100%) rotate(270deg)  translateY(-46px); }
+    .badge-a .ray:nth-child(11) { transform: translate(-50%, -100%) rotate(300deg)  translateY(-46px); }
+    .badge-a .ray:nth-child(12) { transform: translate(-50%, -100%) rotate(330deg)  translateY(-46px); }
+
+    /* Variant B: 8 larger triangular rays */
+    .badge-b .ray {
+      border-left-width: 7px;
+      border-right-width: 7px;
+      border-bottom-width: 18px;
+    }
+    .badge-b .ray:nth-child(1) { transform: translate(-50%, -100%) rotate(0deg)   translateY(-48px); }
+    .badge-b .ray:nth-child(2) { transform: translate(-50%, -100%) rotate(45deg)  translateY(-48px); }
+    .badge-b .ray:nth-child(3) { transform: translate(-50%, -100%) rotate(90deg)  translateY(-48px); }
+    .badge-b .ray:nth-child(4) { transform: translate(-50%, -100%) rotate(135deg) translateY(-48px); }
+    .badge-b .ray:nth-child(5) { transform: translate(-50%, -100%) rotate(180deg) translateY(-48px); }
+    .badge-b .ray:nth-child(6) { transform: translate(-50%, -100%) rotate(225deg) translateY(-48px); }
+    .badge-b .ray:nth-child(7) { transform: translate(-50%, -100%) rotate(270deg) translateY(-48px); }
+    .badge-b .ray:nth-child(8) { transform: translate(-50%, -100%) rotate(315deg) translateY(-48px); }
+
+    /* Variant C: 16 small triangular rays */
+    .badge-c .ray {
+      border-left-width: 3px;
+      border-right-width: 3px;
+      border-bottom-width: 10px;
+    }
+    .badge-c .ray:nth-child(1)  { transform: translate(-50%, -100%) rotate(0deg)     translateY(-44px); }
+    .badge-c .ray:nth-child(2)  { transform: translate(-50%, -100%) rotate(22.5deg)  translateY(-44px); }
+    .badge-c .ray:nth-child(3)  { transform: translate(-50%, -100%) rotate(45deg)    translateY(-44px); }
+    .badge-c .ray:nth-child(4)  { transform: translate(-50%, -100%) rotate(67.5deg)  translateY(-44px); }
+    .badge-c .ray:nth-child(5)  { transform: translate(-50%, -100%) rotate(90deg)    translateY(-44px); }
+    .badge-c .ray:nth-child(6)  { transform: translate(-50%, -100%) rotate(112.5deg) translateY(-44px); }
+    .badge-c .ray:nth-child(7)  { transform: translate(-50%, -100%) rotate(135deg)   translateY(-44px); }
+    .badge-c .ray:nth-child(8)  { transform: translate(-50%, -100%) rotate(157.5deg) translateY(-44px); }
+    .badge-c .ray:nth-child(9)  { transform: translate(-50%, -100%) rotate(180deg)   translateY(-44px); }
+    .badge-c .ray:nth-child(10) { transform: translate(-50%, -100%) rotate(202.5deg) translateY(-44px); }
+    .badge-c .ray:nth-child(11) { transform: translate(-50%, -100%) rotate(225deg)   translateY(-44px); }
+    .badge-c .ray:nth-child(12) { transform: translate(-50%, -100%) rotate(247.5deg) translateY(-44px); }
+    .badge-c .ray:nth-child(13) { transform: translate(-50%, -100%) rotate(270deg)   translateY(-44px); }
+    .badge-c .ray:nth-child(14) { transform: translate(-50%, -100%) rotate(292.5deg) translateY(-44px); }
+    .badge-c .ray:nth-child(15) { transform: translate(-50%, -100%) rotate(315deg)   translateY(-44px); }
+    .badge-c .ray:nth-child(16) { transform: translate(-50%, -100%) rotate(337.5deg) translateY(-44px); }
+
+    /* ===== Lockup ===== */
+    .lockup {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      justify-content: center;
+    }
+    .lockup .badge-wrap {
+      width: 90px;
+      height: 90px;
+      flex-shrink: 0;
+    }
+    .lockup .badge {
+      width: 52px;
+      height: 52px;
+      border-width: 2px;
+    }
+    .lockup .badge .r { font-size: 26px; }
+    .lockup .ray {
+      border-left-width: 3px;
+      border-right-width: 3px;
+      border-bottom-width: 9px;
+    }
+    .lockup .badge-a .ray:nth-child(1)  { transform: translate(-50%, -100%) rotate(0deg)    translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(2)  { transform: translate(-50%, -100%) rotate(30deg)   translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(3)  { transform: translate(-50%, -100%) rotate(60deg)   translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(4)  { transform: translate(-50%, -100%) rotate(90deg)   translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(5)  { transform: translate(-50%, -100%) rotate(120deg)  translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(6)  { transform: translate(-50%, -100%) rotate(150deg)  translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(7)  { transform: translate(-50%, -100%) rotate(180deg)  translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(8)  { transform: translate(-50%, -100%) rotate(210deg)  translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(9)  { transform: translate(-50%, -100%) rotate(240deg)  translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(10) { transform: translate(-50%, -100%) rotate(270deg)  translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(11) { transform: translate(-50%, -100%) rotate(300deg)  translateY(-30px); }
+    .lockup .badge-a .ray:nth-child(12) { transform: translate(-50%, -100%) rotate(330deg)  translateY(-30px); }
+    .lockup .name {
+      font-family: 'Quicksand', sans-serif;
       font-weight: 500;
-    }
-    /* Monogram */
-    .monogram {
       font-size: 32px;
-      font-weight: bold;
-      color: #2196F3;
-      letter-spacing: -1px;
+      color: #1a1a2e;
+      letter-spacing: 1px;
     }
-    /* Bike */
-    .bike svg { width: 44px; height: 44px; fill: #2196F3; }
-    /* Cloud + Sun */
-    .cloudsun { position: relative; width: 44px; height: 44px; }
-    .cloudsun .sun {
-      position: absolute;
-      top: 0; left: 0;
-      font-size: 28px;
-    }
-    .cloudsun .cloud {
-      position: absolute;
-      bottom: 0; right: 0;
-      font-size: 24px;
-    }
-    /* Speed */
-    .speed { display: flex; align-items: center; gap: 4px; }
-    .speed .r {
-      font-size: 36px;
-      font-weight: bold;
-      color: #2196F3;
-    }
-    .speed .lines { display: flex; flex-direction: column; gap: 3px; }
-    .speed .line {
-      width: 12px;
-      height: 3px;
-      background: #2196F3;
-      border-radius: 2px;
-    }
-    .speed .line:nth-child(2) { opacity: 0.6; }
-    .speed .line:nth-child(3) { opacity: 0.3; }
   </style>
 </head>
 <body>
-  <h1>RideCast Logo Options</h1>
-  <p>Circular logo designs for the RideCast app. Pick your favorite.</p>
+  <h1>RideCast — Logo Preview</h1>
+  <p class="subtitle">R + triangular sunburst rays pointing outward (like ☀️). Font: Quicksand 500.</p>
+
+  <h2>Badge variants (triangular rays)</h2>
   <div class="grid">
-    <div class="logo-card">
-      <div class="logo-circle"><span class="monogram">RC</span></div>
-      <div class="label">Monogram (RC)</div>
-    </div>
-    <div class="logo-card">
-      <div class="logo-circle bike">
-        <svg viewBox="0 0 24 24"><path d="M15.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM5 12c-2.8 0-5 2.2-5 5s2.2 5 5 5 5-2.2 5-5-2.2-5-5-5zm0 8.5c-1.9 0-3.5-1.6-3.5-3.5s1.6-3.5 3.5-3.5 3.5 1.6 3.5 3.5-1.6 3.5-3.5 3.5zm5.8-10l2.4-2.4.8.8c1.3 1.3 3 2.1 5.1 2.1V9c-1.5 0-2.7-.6-3.6-1.5l-1.9-1.9c-.5-.4-1-.6-1.6-.6s-1.1.2-1.4.6L7.8 8.4c-.4.4-.6.9-.6 1.4 0 .6.2 1.1.6 1.4L11 14v5h2v-6.2l-2.2-2.3zM19 12c-2.8 0-5 2.2-5 5s2.2 5 5 5 5-2.2 5-5-2.2-5-5-5zm0 8.5c-1.9 0-3.5-1.6-3.5-3.5s1.6-3.5 3.5-3.5 3.5 1.6 3.5 3.5-1.6 3.5-3.5 3.5z"/></svg>
+    <div class="card">
+      <div class="badge-wrap badge-a">
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="badge"><span class="r">R</span></div>
       </div>
-      <div class="label">Bike</div>
+      <div class="label">A · 12 triangular rays</div>
     </div>
-    <div class="logo-card">
-      <div class="logo-circle">
-        <div class="cloudsun">
-          <span class="sun">☀️</span>
-          <span class="cloud">☁️</span>
+
+    <div class="card">
+      <div class="badge-wrap badge-b">
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div>
+        <div class="badge"><span class="r">R</span></div>
+      </div>
+      <div class="label">B · 8 large rays</div>
+    </div>
+
+    <div class="card">
+      <div class="badge-wrap badge-c">
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+        <div class="ray"></div><div class="ray"></div>
+        <div class="badge"><span class="r">R</span></div>
+      </div>
+      <div class="label">C · 16 small rays</div>
+    </div>
+  </div>
+
+  <h2>Lockup preview (Quicksand 500)</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="lockup">
+        <div class="badge-wrap badge-a">
+          <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+          <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+          <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+          <div class="ray"></div><div class="ray"></div><div class="ray"></div>
+          <div class="badge"><span class="r">R</span></div>
         </div>
+        <span class="name">RideCast</span>
       </div>
-      <div class="label">Cloud + Sun</div>
-    </div>
-    <div class="logo-card">
-      <div class="logo-circle">
-        <div class="speed">
-          <span class="r">R</span>
-          <div class="lines">
-            <div class="line"></div>
-            <div class="line"></div>
-            <div class="line"></div>
-          </div>
-        </div>
-      </div>
-      <div class="label">Speed (R + lines)</div>
+      <div class="label">Badge A + Quicksand</div>
     </div>
   </div>
 </body>

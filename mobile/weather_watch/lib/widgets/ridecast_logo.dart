@@ -1,86 +1,68 @@
-// RideCast logo options — circular designs.
+// RideCast logo — circular badge with R and radial tick marks (like ☀️).
 
 import 'package:material_ui/material_ui.dart';
 
-/// Style variants for the RideCast logo.
-enum LogoStyle { monogram, bike, cloudSun, speed }
-
 class RideCastLogo extends StatelessWidget {
-  final LogoStyle style;
   final double size;
 
-  const RideCastLogo({
-    super.key,
-    this.style = LogoStyle.monogram,
-    this.size = 32,
-  });
+  const RideCastLogo({super.key, this.size = 32});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: Colors.blue.withValues(alpha: 0.1),
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.blue, width: 2),
-      ),
-      child: Center(child: _buildContent()),
-    );
-  }
+    final circleSize = size;
+    final tickLength = size * 0.16;
+    final tickWidth = size * 0.06;
+    final containerSize = circleSize + tickLength * 2 + 4;
+    final tickDistance = circleSize / 2 + tickLength / 2 + 2;
 
-  Widget _buildContent() {
-    switch (style) {
-      case LogoStyle.monogram:
-        return Text(
-          'RC',
-          style: TextStyle(
-            fontSize: size * 0.38,
-            fontWeight: FontWeight.bold,
-            color: Colors.blue,
-            letterSpacing: -1,
-          ),
-        );
-      case LogoStyle.bike:
-        return Icon(
-          Icons.directions_bike,
-          size: size * 0.55,
-          color: Colors.blue,
-        );
-      case LogoStyle.cloudSun:
-        return Stack(
-          alignment: Alignment.center,
-          children: [
-            Icon(Icons.wb_sunny, size: size * 0.4, color: Colors.amber),
-            Positioned(
-              bottom: size * 0.1,
-              child: Icon(Icons.cloud, size: size * 0.35, color: Colors.blueGrey),
+    return SizedBox(
+      width: containerSize,
+      height: containerSize,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // Radial tick marks (rectangles) pointing outward — blue
+          ...List.generate(12, (i) {
+            final angle = i * 30.0;
+            return Transform.rotate(
+              angle: angle * (3.14159265 / 180),
+              child: Transform.translate(
+                offset: Offset(0, -tickDistance),
+                child: Container(
+                  width: tickWidth,
+                  height: tickLength,
+                  decoration: BoxDecoration(
+                    color: Colors.blue,
+                    borderRadius: BorderRadius.circular(tickWidth / 2),
+                  ),
+                ),
+              ),
+            );
+          }),
+          // Circle badge with R
+          Container(
+            width: circleSize,
+            height: circleSize,
+            decoration: BoxDecoration(
+              color: Colors.blue.withValues(alpha: 0.08),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.blue, width: 2),
             ),
-          ],
-        );
-      case LogoStyle.speed:
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'R',
-              style: TextStyle(
-                fontSize: size * 0.45,
-                fontWeight: FontWeight.bold,
-                color: Colors.blue,
+            child: Center(
+              child: Text(
+                'R',
+                style: TextStyle(
+                  fontFamily: 'Quicksand',
+                  fontSize: size * 0.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.blue,
+                  height: 1,
+                ),
               ),
             ),
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: List.generate(3, (i) => Container(
-                width: size * 0.15,
-                height: 2,
-                margin: const EdgeInsets.symmetric(vertical: 1),
-                color: Colors.blue.withValues(alpha: 0.6 - i * 0.15),
-              )),
-            ),
-          ],
-        );
-    }
+          ),
+        ],
+      ),
+    );
   }
 }
