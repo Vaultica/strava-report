@@ -52,6 +52,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   @override
   void initState() {
     super.initState();
+    // Default start time to the window's slot start if available
+    if (widget.window != null) {
+      _startTime = widget.window!.slotStart;
+    }
     _initApi();
   }
 
@@ -361,6 +365,14 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               ),
             ),
             const SizedBox(width: 8),
+            // Weather condition icon
+            if (seg.weatherCode != null)
+              Icon(
+                _weatherIcon(seg.weatherCode!),
+                size: 20,
+                color: _weatherColor(seg.weatherCode!),
+              ),
+            const SizedBox(width: 8),
             Expanded(
               child: Row(
                 children: [
@@ -389,6 +401,32 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         ),
       ),
     );
+  }
+
+  // Open-Meteo weather code to icon mapping
+  IconData _weatherIcon(int code) {
+    if (code == 0) return Icons.wb_sunny; // Clear sky
+    if (code == 1 || code == 2) return Icons.cloud_queue; // Partly cloudy
+    if (code == 3) return Icons.cloud; // Overcast
+    if (code == 45 || code == 48) return Icons.foggy; // Fog
+    if (code >= 51 && code <= 57) return Icons.grain; // Drizzle
+    if (code >= 61 && code <= 67) return Icons.water_drop; // Rain
+    if (code >= 71 && code <= 77) return Icons.ac_unit; // Snow
+    if (code >= 80 && code <= 82) return Icons.umbrella; // Rain showers
+    if (code == 85 || code == 86) return Icons.ac_unit; // Snow showers
+    if (code >= 95) return Icons.thunderstorm; // Thunderstorm
+    return Icons.cloud;
+  }
+
+  Color _weatherColor(int code) {
+    if (code == 0) return Colors.orange; // Clear
+    if (code <= 3) return Colors.blueGrey; // Cloudy
+    if (code == 45 || code == 48) return Colors.grey; // Fog
+    if (code >= 51 && code <= 67) return Colors.blue; // Drizzle/Rain
+    if (code >= 71 && code <= 77) return Colors.lightBlue; // Snow
+    if (code >= 80 && code <= 86) return Colors.blue; // Showers
+    if (code >= 95) return Colors.purple; // Thunderstorm
+    return Colors.grey;
   }
 
   Color _rainColorFromProb(int? prob) {

@@ -33,9 +33,13 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   DateTime? _pickedDate;
+  int _currentPage = 0;
 
   // Default cycling start time — hide slots before 9am
   static const int _defaultStartHour = 9;
+
+  // Near-me radius in km
+  static const double _nearMeRadiusKm = 100;
 
   List<WeatherWindow> _filterWindows() {
     final now = DateTime.now();
@@ -115,7 +119,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (filters.nearMeOnly && pos != null) {
         if (route == null) return false;
         final dist = route.distanceFrom(pos.latitude, pos.longitude);
-        if (dist == null || dist > 200) return false; // within 200km
+        if (dist == null || dist > _nearMeRadiusKm) return false;
       }
       return true;
     }).toList();
@@ -196,6 +200,7 @@ class _HomeScreenState extends State<HomeScreen> {
               height: 200,
               child: PageView.builder(
                 itemCount: top3.length,
+                onPageChanged: (index) => setState(() => _currentPage = index),
                 itemBuilder: (context, index) {
                   final w = top3[index];
                   final route = _findRoute(w.routeId);
@@ -230,7 +235,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     margin: const EdgeInsets.symmetric(horizontal: 4),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: index == 0 ? Colors.blue : Colors.grey[300],
+                      color: index == _currentPage ? Colors.blue : Colors.grey[300],
                     ),
                   );
                 }),

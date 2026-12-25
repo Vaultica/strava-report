@@ -158,6 +158,7 @@ class SegmentScore {
   final double? precipMm;
   final double? windKmh;
   final double? gustKmh;
+  final int? weatherCode;
 
   SegmentScore({
     required this.segmentIndex,
@@ -169,6 +170,7 @@ class SegmentScore {
     this.precipMm,
     this.windKmh,
     this.gustKmh,
+    this.weatherCode,
   });
 
   factory SegmentScore.fromJson(Map<String, dynamic> json) => SegmentScore(
@@ -181,6 +183,7 @@ class SegmentScore {
         precipMm: (json['precip_mm'] as num?)?.toDouble(),
         windKmh: (json['wind_kmh'] as num?)?.toDouble(),
         gustKmh: (json['gust_kmh'] as num?)?.toDouble(),
+        weatherCode: json['weather_code'] as int?,
       );
 }
 
