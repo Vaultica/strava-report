@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models.dart';
 import '../widgets/route_card.dart';
-import '../widgets/score_badge.dart';
+import '../widgets/weather_hero_display.dart';
 import 'route_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -150,48 +150,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return route.distanceFrom(pos.latitude, pos.longitude);
   }
 
-  Color _heroBackgroundColor(WeatherWindow w) {
-    final flags = w.flags.map((f) => f.toLowerCase()).toList();
-    if (flags.any((f) => f.contains('wet') || f.contains('rain'))) {
-      return Colors.blue[50]!;
-    } else if (flags.any((f) => f.contains('cold') || f.contains('ice') || f.contains('snow'))) {
-      return Colors.blueGrey[50]!;
-    } else if (flags.any((f) => f.contains('gust') || f.contains('wind'))) {
-      return Colors.orange[50]!;
-    } else {
-      // Sunny / dry
-      return Colors.amber[50]!;
-    }
-  }
-
-  Widget _heroMetric(IconData icon, String label) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 14, color: Colors.grey[600]),
-        const SizedBox(width: 2),
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
-      ],
-    );
-  }
-
-  String _relativeDayLabel(String day) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final parts = day.split('-');
-    final target = DateTime(
-      int.parse(parts[0]),
-      int.parse(parts[1]),
-      int.parse(parts[2]),
-    );
-    final diff = target.difference(today).inDays;
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Tomorrow';
-    if (diff > 1) return 'In $diff days';
-    if (diff == -1) return 'Yesterday';
-    return day;
-  }
-
   @override
   Widget build(BuildContext context) {
     final windows = _filterWindows();
@@ -233,92 +191,26 @@ class _HomeScreenState extends State<HomeScreen> {
           // Hero carousel — top 3 routes
           if (top3.isNotEmpty)
             SizedBox(
-              height: 240,
+              height: 200,
               child: PageView.builder(
                 itemCount: top3.length,
                 itemBuilder: (context, index) {
                   final w = top3[index];
                   final route = _findRoute(w.routeId);
-                  final distFromUser = _distanceFromUser(w);
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    child: Card(
-                      color: _heroBackgroundColor(w),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => RouteDetailScreen(
-                              window: w,
-                              route: route,
-                            ),
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      index == 0 ? 'Best window this week' : 'Top ${index + 1} window',
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        color: Colors.blue[900],
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      w.routeName ?? w.routeId,
-                                      style: const TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '${_relativeDayLabel(w.day)} · ${w.timeRange}',
-                                      style: TextStyle(color: Colors.grey[700]),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    // Route metrics
-                                    if (route != null)
-                                      Wrap(
-                                        spacing: 12,
-                                        runSpacing: 4,
-                                        children: [
-                                          _heroMetric(Icons.route, '${route.distanceKm.toStringAsFixed(0)}km'),
-                                          if (route.elevationGain != null)
-                                            _heroMetric(Icons.terrain, '${route.elevationGain!.toStringAsFixed(0)}m'),
-                                          _heroMetric(Icons.layers, route.surfaceClass),
-                                          if (distFromUser != null)
-                                            _heroMetric(Icons.near_me, '${distFromUser.toStringAsFixed(0)}km away'),
-                                        ],
-                                      ),
-                                    const SizedBox(height: 8),
-                                    Wrap(
-                                      spacing: 4,
-                                      children: w.flags.map((f) => Chip(
-                                            label: Text(f, style: const TextStyle(fontSize: 11)),
-                                            visualDensity: VisualDensity.compact,
-                                            materialTapTargetSize:
-                                                MaterialTapTargetSize.shrinkWrap,
-                                          )).toList(),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 16),
-                              ScoreBadge(score: w.score, size: 56),
-                            ],
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => RouteDetailScreen(
+                            window: w,
+                            route: route,
                           ),
                         ),
                       ),
+                      child: WeatherHeroDisplay(window: w),
                     ),
                   );
                 },
