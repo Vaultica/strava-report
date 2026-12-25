@@ -148,6 +148,74 @@ class Alert {
       );
 }
 
+class SegmentScore {
+  final int segmentIndex;
+  final DateTime arrivalTime;
+  final DateTime forecastTime;
+  final double score;
+  final double? tempC;
+  final int? precipProb;
+  final double? precipMm;
+  final double? windKmh;
+  final double? gustKmh;
+
+  SegmentScore({
+    required this.segmentIndex,
+    required this.arrivalTime,
+    required this.forecastTime,
+    required this.score,
+    this.tempC,
+    this.precipProb,
+    this.precipMm,
+    this.windKmh,
+    this.gustKmh,
+  });
+
+  factory SegmentScore.fromJson(Map<String, dynamic> json) => SegmentScore(
+        segmentIndex: json['segment_index'] as int,
+        arrivalTime: DateTime.parse(json['arrival_time'] as String),
+        forecastTime: DateTime.parse(json['forecast_time'] as String),
+        score: (json['score'] as num).toDouble(),
+        tempC: (json['temp_c'] as num?)?.toDouble(),
+        precipProb: json['precip_prob'] as int?,
+        precipMm: (json['precip_mm'] as num?)?.toDouble(),
+        windKmh: (json['wind_kmh'] as num?)?.toDouble(),
+        gustKmh: (json['gust_kmh'] as num?)?.toDouble(),
+      );
+}
+
+class RideScore {
+  final String routeId;
+  final DateTime startTime;
+  final double totalDurationHours;
+  final double predictedSpeedKmh;
+  final String? speedConfidence;
+  final double overallScore;
+  final List<SegmentScore> segments;
+
+  RideScore({
+    required this.routeId,
+    required this.startTime,
+    required this.totalDurationHours,
+    required this.predictedSpeedKmh,
+    this.speedConfidence,
+    required this.overallScore,
+    required this.segments,
+  });
+
+  factory RideScore.fromJson(Map<String, dynamic> json) => RideScore(
+        routeId: json['route_id'] as String,
+        startTime: DateTime.parse(json['start_time'] as String),
+        totalDurationHours: (json['total_duration_hours'] as num).toDouble(),
+        predictedSpeedKmh: (json['predicted_speed_kmh'] as num).toDouble(),
+        speedConfidence: json['speed_confidence'] as String?,
+        overallScore: (json['overall_score'] as num).toDouble(),
+        segments: (json['segments'] as List<dynamic>)
+            .map((e) => SegmentScore.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
 /// Filter criteria for routes/windows. Persisted via SharedPreferences.
 class FilterState {
   final String? distanceRange; // null=any, '<50', '50-100', '100-150', '>150'
@@ -196,4 +264,3 @@ class FilterState {
         maxElevation: (json['maxElevation'] as num?)?.toDouble(),
       );
 }
-
