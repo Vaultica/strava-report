@@ -85,12 +85,7 @@ def get_route_windows(route_id: str, day: str = None) -> list[dict]:
 
 
 def get_routes(speed_multiplier: float = 1.0) -> list[dict]:
-    """All routes with their best upcoming window and predicted speed.
-
-    The best_window score is the time-aware ride score (same as
-    get_ride_score) computed at the window's slot_start, so the list
-    and route detail show consistent scores.
-    """
+    """All routes with their best upcoming window and predicted speed."""
     sql = f"""
     WITH best_windows AS (
       SELECT
@@ -147,27 +142,7 @@ def get_routes(speed_multiplier: float = 1.0) -> list[dict]:
       ON w.route_id = r.route_key AND w.rn = 1
     ORDER BY w.score DESC NULLS LAST
     """
-    rows = query(sql)
-    # Replace SQL window score with time-aware ride score at slot_start
-    for row in rows:
-        bw = row.get('best_window')
-        if bw and bw.get('slot_start'):
-            start = bw['slot_start']
-            if isinstance(start, str):
-                start = datetime.fromisoformat(start.replace('Z', '+00:00'))
-            try:
-                score_data = get_ride_score(
-                    route_id=row['route_id'],
-                    start_time=start,
-                    speed_multiplier=speed_multiplier,
-                )
-                if 'overall_score' in score_data:
-                    bw['score'] = score_data['overall_score']
-            except Exception:
-                pass  # Keep SQL score on error
-    # Re-sort by time-aware score
-    rows.sort(key=lambda r: (r.get('best_window') or {}).get('score') or 0, reverse=True)
-    return rows
+    return query(sql)
 
 
 def get_alerts() -> list[dict]:
