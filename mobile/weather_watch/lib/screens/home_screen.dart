@@ -5,7 +5,6 @@ import 'package:geolocator/geolocator.dart';
 import '../models.dart';
 import '../widgets/route_card.dart';
 import '../widgets/weather_hero_display.dart';
-import '../widgets/weather_conditions_preview.dart';
 import 'route_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -237,8 +236,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 }),
               ),
             ),
-          // Weather conditions preview
-          const WeatherConditionsPreview(),
           // Time filter chips + Near me toggle
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
