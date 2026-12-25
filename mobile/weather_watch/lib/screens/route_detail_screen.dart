@@ -360,11 +360,19 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
-            Text(
-              window.flags.isEmpty
-                  ? 'Good riding conditions'
-                  : window.flags.join(' · '),
-              style: TextStyle(color: Colors.grey[600]),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _slotTimeLabel(window),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(height: 4),
+                ..._visibleFlags(window).map((flag) => Text(
+                  flag,
+                  style: TextStyle(color: Colors.grey[600]),
+                )),
+              ],
             ),
             const SizedBox(height: 24),
             GridView.count(
@@ -551,6 +559,24 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         ],
       ),
     );
+  }
+
+  String _slotTimeLabel(WeatherWindow window) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final slotDay = DateTime(window.slotStart.year, window.slotStart.month, window.slotStart.day);
+    final diff = slotDay.difference(today).inDays;
+    
+    final dayLabel = diff == 0 ? 'today' : diff == 1 ? 'tomorrow' : '${window.slotStart.day}/${window.slotStart.month}';
+    final hour = window.slotStart.hour;
+    final hour12 = hour == 0 ? 12 : hour > 12 ? hour - 12 : hour;
+    final ampm = hour >= 12 ? 'pm' : 'am';
+    
+    return 'Best slot $dayLabel from $hour12$ampm';
+  }
+
+  List<String> _visibleFlags(WeatherWindow window) {
+    return window.flags.where((f) => f.toLowerCase() != 'dry').toList();
   }
 
   Widget _segmentRow(SegmentScore seg) {
