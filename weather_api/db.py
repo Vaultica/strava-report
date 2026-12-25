@@ -1,5 +1,6 @@
 """BigQuery client and queries for the weather API."""
 
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from google.cloud import bigquery
@@ -285,4 +286,62 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
         'speed_confidence': route.get('speed_confidence'),
         'overall_score': overall_score,
         'segments': segments,
+    }
+
+
+def get_route_detail(route_id: str) -> dict:
+    """Route detail with paired lat/lon/elevation points for map + profile chart.
+
+    Pairs coords_json with elevations_json using the same sampling contract
+    as the web dashboard: step = max(1, N // 150), sample coords at indexes
+    0, step, 2*step, ... and zip with the stored elevations.
+    """
+    sql = f"""
+    SELECT
+        route_key,
+        name,
+        description,
+        coords_json,
+        elevations_json
+    FROM `{PROJECT_ID}.{DATASET}.routes_features`
+    WHERE route_key = '{route_id}'
+    """
+    rows = query(sql)
+    if not rows:
+        return {'error': 'Route not found'}
+    row = rows[0]
+
+    coords_json = row.get('coords_json')
+    elevations_json = row.get('elevations_json')
+    if not coords_json or not elevations_json:
+        return {
+            'route_id': route_id,
+            'name': row['name'],
+            'description': row.get('description'),
+            'points': [],
+        }
+
+    coords = json.loads(coords_json)
+    elevations = json.loads(elevations_json)
+    n = len(coords)
+    step = max(1, n // 150)
+    sampled_indexes = list(range(0, n, step))
+
+    # Pair sampled coords with elevations (they should have matching length)
+    points = []
+    for i, idx in enumerate(sampled_indexes):
+        if i >= len(elevations):
+            break
+        lat, lon = coords[idx][0], coords[idx][1]
+        points.append({
+            'lat': round(lat, 6),
+            'lon': round(lon, 6),
+            'elevation': elevations[i],
+        })
+
+    return {
+        'route_id': route_id,
+        'name': row['name'],
+        'description': row.get('description'),
+        'points': points,
     }

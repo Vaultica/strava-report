@@ -219,6 +219,47 @@ class RideScore {
       );
 }
 
+class RoutePoint {
+  final double lat;
+  final double lon;
+  final double? elevation;
+
+  RoutePoint({
+    required this.lat,
+    required this.lon,
+    this.elevation,
+  });
+
+  factory RoutePoint.fromJson(Map<String, dynamic> json) => RoutePoint(
+        lat: (json['lat'] as num).toDouble(),
+        lon: (json['lon'] as num).toDouble(),
+        elevation: (json['elevation'] as num?)?.toDouble(),
+      );
+}
+
+class RouteDetail {
+  final String routeId;
+  final String name;
+  final String? description;
+  final List<RoutePoint> points;
+
+  RouteDetail({
+    required this.routeId,
+    required this.name,
+    this.description,
+    required this.points,
+  });
+
+  factory RouteDetail.fromJson(Map<String, dynamic> json) => RouteDetail(
+        routeId: json['route_id'] as String,
+        name: json['name'] as String,
+        description: json['description'] as String?,
+        points: (json['points'] as List<dynamic>)
+            .map((e) => RoutePoint.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
 /// Filter criteria for routes/windows. Persisted via SharedPreferences.
 class FilterState {
   final String? distanceRange; // null=any, '<50', '50-100', '100-150', '>150'

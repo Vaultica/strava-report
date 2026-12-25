@@ -74,4 +74,11 @@ class ApiClient {
     if (resp.statusCode != 200) throw Exception('Failed: ${resp.body}');
     return RideScore.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
   }
+
+  Future<RouteDetail> getRouteDetail(String routeId) async {
+    final uri = Uri.parse('$baseUrl/routes/$routeId');
+    final resp = await http.get(uri, headers: _headers);
+    if (resp.statusCode != 200) throw Exception('Failed: ${resp.body}');
+    return RouteDetail.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
+  }
 }

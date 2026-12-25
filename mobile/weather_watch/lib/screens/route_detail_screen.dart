@@ -1,9 +1,13 @@
 // Route detail screen — score, metrics, hourly chart, explanation.
 // Includes time-aware ride score with start time picker (item 5 of #50).
+// Includes route map + elevation profile (#52).
 
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:fl_chart/fl_chart.dart';
 import '../models.dart';
 import '../api_client.dart';
 import '../widgets/score_badge.dart';
@@ -28,11 +32,15 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   bool _loadingScore = false;
   String? _scoreError;
 
+  RouteDetail? _routeDetail;
+  bool _loadingDetail = false;
+
   static const double _minMultiplier = 0.8;
   static const double _maxMultiplier = 1.2;
   static const double _step = 0.05;
 
   ApiClient? _api;
+  final MapController _mapController = MapController();
 
   String get _sourceLabel {
     if (widget.route == null) return '';
@@ -68,12 +76,19 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     _initApi();
   }
 
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
   Future<void> _initApi() async {
     final prefs = await SharedPreferences.getInstance();
     final apiKey = prefs.getString('api_key') ?? '';
     if (apiKey.isEmpty || !mounted) return;
     setState(() => _api = ApiClient(baseUrl: _baseUrl, apiKey: apiKey));
     _fetchRideScore();
+    _fetchRouteDetail();
   }
 
   Future<void> _fetchRideScore() async {
@@ -102,6 +117,46 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         });
       }
     }
+  }
+
+  Future<void> _fetchRouteDetail() async {
+    if (_api == null || widget.route == null) return;
+    setState(() => _loadingDetail = true);
+    try {
+      final detail = await _api!.getRouteDetail(widget.route!.routeId);
+      if (mounted) {
+        setState(() {
+          _routeDetail = detail;
+          _loadingDetail = false;
+        });
+        // Fit map bounds after data loads
+        if (detail.points.isNotEmpty) {
+          _fitMapBounds(detail.points);
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loadingDetail = false);
+      }
+    }
+  }
+
+  void _fitMapBounds(List<RoutePoint> points) {
+    if (points.isEmpty) return;
+    final latLngPoints = points
+        .map((p) => LatLng(p.lat, p.lon))
+        .toList();
+    final bounds = LatLngBounds.fromPoints(latLngPoints);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _mapController.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.all(40),
+          ),
+        );
+      }
+    });
   }
 
   Future<void> _openExternal() async {
@@ -352,6 +407,164 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               ),
             ),
           ],
+
+          // Route map + elevation profile + description (#52)
+          if (route != null) ...[
+            const SizedBox(height: 16),
+            const Divider(),
+            const SizedBox(height: 16),
+            if (_loadingDetail)
+              const Center(child: Padding(
+                padding: EdgeInsets.all(24),
+                child: CircularProgressIndicator(),
+              ))
+            else if (_routeDetail != null && _routeDetail!.points.isNotEmpty) ...[
+              // Map
+              const Text(
+                'Route map',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                clipBehavior: Clip.antiAlias,
+                child: SizedBox(
+                  height: 200,
+                  child: FlutterMap(
+                    mapController: _mapController,
+                    options: MapOptions(
+                      initialCenter: LatLng(
+                        _routeDetail!.points.first.lat,
+                        _routeDetail!.points.first.lon,
+                      ),
+                      initialZoom: 12,
+                    ),
+                    children: [
+                      TileLayer(
+                        urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.ridecast.app',
+                      ),
+                      PolylineLayer(
+                        polylines: [
+                          Polyline(
+                            points: _routeDetail!.points
+                                .map((p) => LatLng(p.lat, p.lon))
+                                .toList(),
+                            color: _sourceColor,
+                            strokeWidth: 4,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              // Elevation profile
+              const Text(
+                'Elevation profile',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: SizedBox(
+                    height: 150,
+                    child: _buildElevationChart(),
+                  ),
+                ),
+              ),
+              // Description
+              if (_routeDetail!.description != null && _routeDetail!.description!.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Description',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _routeDetail!.description!,
+                          style: TextStyle(color: Colors.grey[700]),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ] else ...[
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('No map data available for this route'),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildElevationChart() {
+    final points = _routeDetail!.points;
+    final elevations = points.where((p) => p.elevation != null).map((p) => p.elevation!).toList();
+    if (elevations.isEmpty) {
+      return const Center(child: Text('No elevation data'));
+    }
+
+    final minElev = elevations.reduce((a, b) => a < b ? a : b);
+    final maxElev = elevations.reduce((a, b) => a > b ? a : b);
+    final range = maxElev - minElev;
+    final padding = range * 0.1 > 10 ? range * 0.1 : 10.0;
+
+    final spots = <FlSpot>[];
+    for (int i = 0; i < points.length; i++) {
+      final p = points[i];
+      if (p.elevation != null) {
+        spots.add(FlSpot(i.toDouble(), p.elevation!));
+      }
+    }
+
+    return LineChart(
+      LineChartData(
+        minY: minElev - padding,
+        maxY: maxElev + padding,
+        gridData: const FlGridData(show: false),
+        titlesData: FlTitlesData(
+          leftTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 40,
+              getTitlesWidget: (value, meta) {
+                return Text('${value.toInt()}m', style: const TextStyle(fontSize: 10));
+              },
+            ),
+          ),
+          bottomTitles: const AxisTitles(
+            sideTitles: SideTitles(showTitles: false),
+          ),
+          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+        ),
+        borderData: FlBorderData(show: false),
+        lineBarsData: [
+          LineChartBarData(
+            spots: spots,
+            isCurved: false,
+            color: _sourceColor,
+            barWidth: 2,
+            dotData: const FlDotData(show: false),
+            belowBarData: BarAreaData(
+              show: true,
+              color: _sourceColor.withValues(alpha: 0.1),
+            ),
+          ),
         ],
       ),
     );

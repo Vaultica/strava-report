@@ -67,3 +67,16 @@ class RideScore(BaseModel):
     speed_confidence: Optional[str] = None
     overall_score: float
     segments: list[SegmentScore]
+
+
+class RoutePoint(BaseModel):
+    lat: float
+    lon: float
+    elevation: Optional[float] = None
+
+
+class RouteDetail(BaseModel):
+    route_id: str
+    name: str
+    description: Optional[str] = None
+    points: list[RoutePoint]
