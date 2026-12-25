@@ -26,7 +26,7 @@ class _FilterSheetState extends State<FilterSheet> {
   static const _surfaceOptions = [
     (id: '', label: 'Any surface'),
     (id: 'paved', label: 'Paved'),
-    (id: 'gravel', label: 'Gravel'),
+    (id: 'mostly_unpaved', label: 'Gravel'),
     (id: 'mixed', label: 'Mixed'),
   ];
 

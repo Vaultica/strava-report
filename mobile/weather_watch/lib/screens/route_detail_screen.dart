@@ -388,10 +388,11 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                     Text('${seg.precipProb}%', style: const TextStyle(fontSize: 12)),
                     const SizedBox(width: 8),
                   ],
-                  if (seg.windKmh != null && seg.windKmh! > 15) ...[
-                    Icon(Icons.air, size: 16, color: Colors.orange),
+                  if (seg.windKmh != null && seg.windKmh! > 0) ...[
+                    Icon(Icons.air, size: 16, color: seg.windKmh! > 25 ? Colors.orange : Colors.grey[600]),
                     const SizedBox(width: 2),
-                    Text('${seg.windKmh!.toStringAsFixed(0)}', style: const TextStyle(fontSize: 12)),
+                    Text('${seg.windKmh!.round()} km/h', style: const TextStyle(fontSize: 12)),
+                    const SizedBox(width: 8),
                   ],
                 ],
               ),

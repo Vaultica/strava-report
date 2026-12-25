@@ -226,7 +226,7 @@ class _ScorePill extends StatelessWidget {
         border: Border.all(color: Colors.white.withValues(alpha: 0.5), width: 1),
       ),
       child: Text(
-        '$score',
+        score.toStringAsFixed(1),
         style: const TextStyle(
           color: Colors.white,
           fontWeight: FontWeight.bold,
