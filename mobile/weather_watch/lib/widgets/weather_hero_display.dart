@@ -145,7 +145,7 @@ class WeatherHeroDisplay extends StatelessWidget {
                       if (window.windKmh != null)
                         _detail(Icons.air, '${window.windKmh!.round()} km/h'),
                       if (window.gustKmh != null && window.gustKmh! > window.windKmh!)
-                        _detail(Icons.waves, 'G ${window.gustKmh!.round()}'),
+                        _detail(Icons.waves, 'Gusts ${window.gustKmh!.round()}'),
                     ],
                   ),
                 ],
@@ -206,22 +206,17 @@ class _ScorePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = score >= 70
-        ? Colors.greenAccent
-        : score >= 50
-            ? Colors.amberAccent
-            : Colors.redAccent;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.25),
+        color: Colors.white.withValues(alpha: 0.2),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color, width: 1),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.5), width: 1),
       ),
       child: Text(
         '$score',
-        style: TextStyle(
-          color: color,
+        style: const TextStyle(
+          color: Colors.white,
           fontWeight: FontWeight.bold,
           fontSize: 14,
         ),

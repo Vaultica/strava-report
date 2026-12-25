@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import '../models.dart';
 import '../widgets/route_card.dart';
 import '../widgets/weather_hero_display.dart';
+import '../widgets/weather_conditions_preview.dart';
 import 'route_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -49,7 +50,9 @@ class _HomeScreenState extends State<HomeScreen> {
       bool timeMatch;
       switch (filters.timeFilter) {
         case 'now':
-          timeMatch = w.slotEnd.isAfter(now);
+          // Active now or starting within the next hour
+          final nextHour = now.add(const Duration(hours: 1));
+          timeMatch = w.slotStart.isBefore(nextHour) && w.slotEnd.isAfter(now);
           break;
         case '+2h':
           final target = now.add(const Duration(hours: 2));
@@ -234,6 +237,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 }),
               ),
             ),
+          // Weather conditions preview
+          const WeatherConditionsPreview(),
           // Time filter chips + Near me toggle
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
