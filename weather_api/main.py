@@ -45,17 +45,9 @@ def route_windows(
 @app.get('/routes', response_model=list[RouteSummary])
 def routes(
     speed_multiplier: float = Query(1.0, ge=0.5, le=2.0),
-    lat: float = Query(None),
-    lon: float = Query(None),
-    radius_km: float = Query(None, gt=0, le=100),
     _: str = Depends(verify_api_key),
 ):
-    return get_routes(
-        speed_multiplier=speed_multiplier,
-        lat=lat,
-        lon=lon,
-        radius_km=radius_km,
-    )
+    return get_routes(speed_multiplier=speed_multiplier)
 
 
 @app.get('/routes/{route_id}', response_model=RouteDetail)

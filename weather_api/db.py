@@ -84,24 +84,8 @@ def get_route_windows(route_id: str, day: str = None) -> list[dict]:
     return query(sql)
 
 
-def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = None, radius_km: float = None) -> list[dict]:
-    """All routes with their best upcoming window and predicted speed.
-
-    If lat/lon/radius_km are provided, filters to routes whose start point
-    is within radius_km using a bounding box on start_lat/start_lng.
-    """
-    geo_filter = ""
-    if lat is not None and lon is not None and radius_km is not None:
-        # Bounding box: ~111 km per degree latitude
-        lat_delta = radius_km / 111.0
-        # Longitude degrees shrink by cos(lat)
-        import math
-        lon_delta = radius_km / (111.0 * math.cos(math.radians(lat)))
-        geo_filter = f"""
-        AND r.start_lat BETWEEN {lat - lat_delta} AND {lat + lat_delta}
-        AND r.start_lng BETWEEN {lon - lon_delta} AND {lon + lon_delta}
-        """
-
+def get_routes(speed_multiplier: float = 1.0) -> list[dict]:
+    """All routes with their best upcoming window and predicted speed."""
     sql = f"""
     WITH best_windows AS (
       SELECT
@@ -156,7 +140,6 @@ def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = No
       ON ps.route_key = r.route_key
     LEFT JOIN best_windows w
       ON w.route_id = r.route_key AND w.rn = 1
-    WHERE 1=1 {geo_filter}
     ORDER BY w.score DESC NULLS LAST
     """
     return query(sql)

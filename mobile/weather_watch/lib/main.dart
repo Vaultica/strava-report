@@ -166,13 +166,17 @@ class _MainScreenState extends State<MainScreen> {
       final api = ApiClient(baseUrl: _baseUrl, apiKey: _apiKey);
       final results = await Future.wait([
         api.getWindows(),
-        api.getRoutes(lat: _geoLat, lon: _geoLon, radiusKm: _geoLat != null ? _geoRadiusKm : null),
+        api.getRoutes(),
         api.getAlerts(),
       ]);
-      final routes = results[1] as List<RouteSummary>;
+      var routes = results[1] as List<RouteSummary>;
       var windows = results[0] as List<WeatherWindow>;
-      // When geo filter is active, only show windows for routes in range
-      if (_geoLat != null) {
+      // Client-side geo filter
+      if (_geoLat != null && _geoLon != null) {
+        routes = routes.where((r) {
+          final d = r.distanceFrom(_geoLat!, _geoLon!);
+          return d != null && d <= _geoRadiusKm;
+        }).toList();
         final routeIds = routes.map((r) => r.routeId).toSet();
         windows = windows.where((w) => routeIds.contains(w.routeId)).toList();
       }

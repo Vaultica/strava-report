@@ -39,14 +39,10 @@ class ApiClient {
         .toList();
   }
 
-  Future<List<RouteSummary>> getRoutes({double speedMultiplier = 1.0, double? lat, double? lon, double? radiusKm}) async {
-    final params = <String, String>{
-      'speed_multiplier': speedMultiplier.toString(),
-    };
-    if (lat != null) params['lat'] = lat.toString();
-    if (lon != null) params['lon'] = lon.toString();
-    if (radiusKm != null) params['radius_km'] = radiusKm.toString();
-    final uri = Uri.parse('$baseUrl/routes').replace(queryParameters: params);
+  Future<List<RouteSummary>> getRoutes({double speedMultiplier = 1.0}) async {
+    final uri = Uri.parse('$baseUrl/routes').replace(
+      queryParameters: {'speed_multiplier': speedMultiplier.toString()},
+    );
     final resp = await http.get(uri, headers: _headers);
     if (resp.statusCode != 200) throw Exception('Failed: ${resp.body}');
     return (jsonDecode(resp.body) as List)
