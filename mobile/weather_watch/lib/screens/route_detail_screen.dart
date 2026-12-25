@@ -360,27 +360,19 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
-            Row(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ScoreBadge(score: window.score, size: 72),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${window.day} · ${window.timeRange}',
-                        style: const TextStyle(fontSize: 16),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        window.flags.isEmpty
-                            ? 'Good riding conditions'
-                            : window.flags.join(' · '),
-                        style: TextStyle(color: Colors.grey[600]),
-                      ),
-                    ],
-                  ),
+                Text(
+                  '${window.day} · ${window.timeRange}',
+                  style: const TextStyle(fontSize: 16),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  window.flags.isEmpty
+                      ? 'Good riding conditions'
+                      : window.flags.join(' · '),
+                  style: TextStyle(color: Colors.grey[600]),
                 ),
               ],
             ),
@@ -427,8 +419,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               const SizedBox(height: 8),
               Card(
                 clipBehavior: Clip.antiAlias,
-                child: SizedBox(
-                  height: 200,
+                child: AspectRatio(
+                  aspectRatio: 1,
                   child: FlutterMap(
                     mapController: _mapController,
                     options: MapOptions(
