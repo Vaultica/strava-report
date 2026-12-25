@@ -212,7 +212,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                       ),
-                      child: WeatherHeroDisplay(window: w),
+                      child: WeatherHeroDisplay(window: w, route: route),
                     ),
                   );
                 },

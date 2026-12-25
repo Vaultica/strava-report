@@ -6,8 +6,9 @@ import '../models.dart';
 
 class WeatherHeroDisplay extends StatelessWidget {
   final WeatherWindow window;
+  final RouteSummary? route;
 
-  const WeatherHeroDisplay({super.key, required this.window});
+  const WeatherHeroDisplay({super.key, required this.window, this.route});
 
   /// Determine condition from flags + precipitation data.
   _Condition _condition() {
@@ -126,9 +127,10 @@ class WeatherHeroDisplay extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
-                  // Date + time
+                  // Date + short time + distance
                   Text(
-                    '${_relativeDay(window.day)} · ${window.timeRange}',
+                    '${_relativeDay(window.day)} · ${_shortTimeRange()}'
+                    '${route != null ? ' · ${route!.distanceKm.toStringAsFixed(0)}km' : ''}',
                     style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 13,
@@ -178,6 +180,16 @@ class WeatherHeroDisplay extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  String _shortTimeRange() {
+    String format(int hour) {
+      if (hour == 0) return '12am';
+      if (hour < 12) return '$hour am';
+      if (hour == 12) return '12pm';
+      return '${hour - 12}pm';
+    }
+    return '${format(window.slotStart.hour)}–${format(window.slotEnd.hour)}';
   }
 
   String _relativeDay(String day) {
