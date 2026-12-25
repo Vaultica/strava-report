@@ -169,9 +169,16 @@ class _MainScreenState extends State<MainScreen> {
         api.getRoutes(lat: _geoLat, lon: _geoLon, radiusKm: _geoLat != null ? _geoRadiusKm : null),
         api.getAlerts(),
       ]);
+      final routes = results[1] as List<RouteSummary>;
+      var windows = results[0] as List<WeatherWindow>;
+      // When geo filter is active, only show windows for routes in range
+      if (_geoLat != null) {
+        final routeIds = routes.map((r) => r.routeId).toSet();
+        windows = windows.where((w) => routeIds.contains(w.routeId)).toList();
+      }
       setState(() {
-        _windows = results[0] as List<WeatherWindow>;
-        _routes = results[1] as List<RouteSummary>;
+        _windows = windows;
+        _routes = routes;
         _alerts = results[2] as List<Alert>;
         _loading = false;
       });
