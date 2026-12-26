@@ -157,6 +157,10 @@ class SegmentScore {
   final int? precipProb;
   final double? precipMm;
   final double? windKmh;
+  final double? windDirection;
+  final double? travelBearing;
+  final double? relativeWindAngle;
+  final String? relativeWind;
   final double? gustKmh;
   final int? weatherCode;
 
@@ -169,6 +173,10 @@ class SegmentScore {
     this.precipProb,
     this.precipMm,
     this.windKmh,
+    this.windDirection,
+    this.travelBearing,
+    this.relativeWindAngle,
+    this.relativeWind,
     this.gustKmh,
     this.weatherCode,
   });
@@ -182,6 +190,10 @@ class SegmentScore {
         precipProb: json['precip_prob'] as int?,
         precipMm: (json['precip_mm'] as num?)?.toDouble(),
         windKmh: (json['wind_kmh'] as num?)?.toDouble(),
+        windDirection: (json['wind_direction'] as num?)?.toDouble(),
+        travelBearing: (json['travel_bearing'] as num?)?.toDouble(),
+        relativeWindAngle: (json['relative_wind_angle'] as num?)?.toDouble(),
+        relativeWind: json['relative_wind'] as String?,
         gustKmh: (json['gust_kmh'] as num?)?.toDouble(),
         weatherCode: json['weather_code'] as int?,
       );

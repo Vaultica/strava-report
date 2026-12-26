@@ -620,9 +620,23 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                     const SizedBox(width: 8),
                   ],
                   if (seg.windKmh != null && seg.windKmh! > 0) ...[
+                    // Wind direction arrow (issue #70)
+                    if (seg.travelBearing != null && seg.windDirection != null)
+                      _windArrow(seg),
                     Icon(Icons.air, size: 16, color: seg.windKmh! > 25 ? Colors.orange : Colors.grey[600]),
                     const SizedBox(width: 2),
                     Text('${seg.windKmh!.round()} km/h', style: const TextStyle(fontSize: 12)),
+                    if (seg.relativeWind != null) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        seg.relativeWind!,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: _relativeWindColor(seg.relativeWind!),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                     const SizedBox(width: 8),
                   ],
                 ],
@@ -633,6 +647,42 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         ),
       ),
     );
+  }
+
+  /// Wind direction arrow rotated relative to travel direction.
+  /// Arrow points where wind comes FROM, relative to direction of travel.
+  /// Size and opacity scale with wind speed (light wind = smaller/lighter).
+  Widget _windArrow(SegmentScore seg) {
+    final windKmh = seg.windKmh ?? 0;
+    // Size scales with wind speed: 12px at 0km/h, 24px at 40+km/h
+    final size = (12 + (windKmh / 40 * 12)).clamp(12.0, 24.0);
+    // Opacity scales with wind speed: 0.3 at 0km/h, 1.0 at 20+km/h
+    final opacity = (0.3 + (windKmh / 20 * 0.7)).clamp(0.3, 1.0);
+
+    // Rotation: where wind comes FROM relative to travel direction.
+    // 0° = ahead (headwind), 90° = right, 180° = behind (tailwind), 270° = left.
+    final relativeBearing = ((seg.windDirection! - seg.travelBearing!) % 360 + 360) % 360;
+
+    return Tooltip(
+      message: '${seg.relativeWind ?? ""} (${seg.relativeWindAngle?.toStringAsFixed(0) ?? ""}°)',
+      child: Transform.rotate(
+        angle: relativeBearing * 3.14159 / 180,
+        child: Icon(
+          Icons.navigation,
+          size: size,
+          color: _relativeWindColor(seg.relativeWind ?? '').withValues(alpha: opacity),
+        ),
+      ),
+    );
+  }
+
+  Color _relativeWindColor(String relativeWind) {
+    switch (relativeWind) {
+      case 'headwind': return Colors.red;
+      case 'tailwind': return Colors.green;
+      case 'crosswind': return Colors.orange;
+      default: return Colors.grey;
+    }
   }
 
   // Open-Meteo weather code to icon mapping
