@@ -22,10 +22,10 @@ class WeatherWindow(BaseModel):
 
 class RouteSummary(BaseModel):
     route_id: str
-    route_name: str
+    route_name: Optional[str] = None
     source: str
     external_url: Optional[str] = None
-    distance_km: float
+    distance_km: Optional[float] = None
     elevation_gain: Optional[float] = None
     start_lat: Optional[float] = None
     start_lng: Optional[float] = None

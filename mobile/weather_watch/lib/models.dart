@@ -86,10 +86,10 @@ class RouteSummary {
 
   factory RouteSummary.fromJson(Map<String, dynamic> json) => RouteSummary(
         routeId: json['route_id'] as String,
-        routeName: json['route_name'] as String,
+        routeName: json['route_name'] as String? ?? 'Unknown route',
         source: json['source'] as String,
         externalUrl: json['external_url'] as String?,
-        distanceKm: (json['distance_km'] as num).toDouble(),
+        distanceKm: (json['distance_km'] as num?)?.toDouble() ?? 0.0,
         elevationGain: (json['elevation_gain'] as num?)?.toDouble(),
         startLat: (json['start_lat'] as num?)?.toDouble(),
         startLng: (json['start_lng'] as num?)?.toDouble(),
