@@ -247,11 +247,9 @@ class _MainScreenState extends State<MainScreen> {
         _geoLat = geo.$1;
         _geoLon = geo.$2;
         _geoPlaceName = geo.$3;
-        // Clear filters that conflict with geo search (e.g. distance range)
-        _filters = FilterState(
-          timeFilter: _filters.timeFilter,
-          nearMeOnly: _filters.nearMeOnly,
-        );
+        // Clear filters that conflict with geo search (distance, surface,
+        // elevation, near-me — all filter by something other than the place)
+        _filters = FilterState(timeFilter: _filters.timeFilter);
       });
       await _saveFilters();
       await _loadData();
