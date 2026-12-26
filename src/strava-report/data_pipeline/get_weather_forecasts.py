@@ -32,7 +32,7 @@ SEGMENT_COUNT = 5  # start, 25%, 50%, 75%, end
 
 HOURLY_FIELDS = (
     'temperature_2m,precipitation,precipitation_probability,'
-    'wind_speed_10m,wind_gusts_10m,weather_code'
+    'wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code'
 )
 
 TABLE_SCHEMA = [
@@ -46,6 +46,7 @@ TABLE_SCHEMA = [
     {'name': 'precip_mm', 'type': 'FLOAT'},
     {'name': 'precip_prob', 'type': 'INTEGER'},
     {'name': 'wind_kmh', 'type': 'FLOAT'},
+    {'name': 'wind_direction', 'type': 'FLOAT'},
     {'name': 'gust_kmh', 'type': 'FLOAT'},
     {'name': 'weather_code', 'type': 'INTEGER'},
 ]
@@ -154,6 +155,7 @@ def build_rows(segments, lat, lon, forecast_data, ingested_at):
     precip = hourly.get('precipitation', [])
     precip_prob = hourly.get('precipitation_probability', [])
     wind = hourly.get('wind_speed_10m', [])
+    wind_dir = hourly.get('wind_direction_10m', [])
     gusts = hourly.get('wind_gusts_10m', [])
     codes = hourly.get('weather_code', [])
 
@@ -175,6 +177,7 @@ def build_rows(segments, lat, lon, forecast_data, ingested_at):
                 'precip_mm': precip[i] if i < len(precip) else None,
                 'precip_prob': precip_prob[i] if i < len(precip_prob) else None,
                 'wind_kmh': wind[i] if i < len(wind) else None,
+                'wind_direction': wind_dir[i] if i < len(wind_dir) else None,
                 'gust_kmh': gusts[i] if i < len(gusts) else None,
                 'weather_code': codes[i] if i < len(codes) else None,
             })
