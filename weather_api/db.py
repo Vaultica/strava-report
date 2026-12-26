@@ -180,11 +180,12 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
     predicted speed, looks up weather at each arrival, scores each segment,
     and returns a weighted overall score with per-segment breakdown.
     """
-    # Fetch route info: distance and predicted speed
+    # Fetch route info: distance, predicted speed, and coordinates for bearing
     route_sql = f"""
     SELECT
         r.route_key,
         r.distance_km,
+        r.coords_json,
         ps.predicted_speed_kmh,
         ps.speed_confidence
     FROM `{PROJECT_ID}.{DATASET}.routes_features` r
@@ -202,15 +203,18 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
     effective_speed = base_speed * speed_multiplier
     total_hours = distance_km / effective_speed if effective_speed > 0 else 1.0
 
-    # Fetch all weather forecasts for this route (all 5 segments)
+    # Fetch all weather forecasts for this route (variable segments)
     weather_sql = f"""
     SELECT
         segment_index,
+        location_lat,
+        location_lon,
         forecast_time,
         temp_c,
         precip_prob,
         precip_mm,
         wind_kmh,
+        wind_direction,
         gust_kmh,
         weather_code
     FROM `{PROJECT_ID}.{DATASET}.stg_weather__hourly`
@@ -227,14 +231,81 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
         seg = row['segment_index']
         weather_by_segment.setdefault(seg, []).append(row)
 
+    seg_indices = sorted(weather_by_segment.keys())
+    num_segments = len(seg_indices)
+    if num_segments == 0:
+        return {
+            'route_id': route_id,
+            'start_time': start_time.isoformat(),
+            'total_duration_hours': round(total_hours, 2),
+            'predicted_speed_kmh': round(effective_speed, 1),
+            'speed_confidence': route.get('speed_confidence'),
+            'overall_score': 0.0,
+            'segments': [],
+        }
+
+    # Compute travel bearing per segment from midpoint coordinates.
+    # Bearing from segment i's midpoint to segment i+1's midpoint.
+    # Last segment reuses the previous bearing.
+    import math
+
+    def bearing_deg(lat1, lon1, lat2, lon2):
+        """Initial bearing from point 1 to point 2, degrees 0-360."""
+        lat1_r, lat2_r = math.radians(lat1), math.radians(lat2)
+        dlon = math.radians(lon2 - lon1)
+        y = math.sin(dlon) * math.cos(lat2_r)
+        x = (math.cos(lat1_r) * math.sin(lat2_r)
+             - math.sin(lat1_r) * math.cos(lat2_r) * math.cos(dlon))
+        return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+    # Get representative location per segment (from first forecast row)
+    seg_locations = {}
+    for seg_idx in seg_indices:
+        row = weather_by_segment[seg_idx][0]
+        if row.get('location_lat') is not None and row.get('location_lon') is not None:
+            seg_locations[seg_idx] = (row['location_lat'], row['location_lon'])
+
+    seg_bearings = {}
+    for i, seg_idx in enumerate(seg_indices):
+        if seg_idx not in seg_locations:
+            continue
+        lat1, lon1 = seg_locations[seg_idx]
+        # Find next segment with a location
+        next_loc = None
+        for j in range(i + 1, len(seg_indices)):
+            if seg_indices[j] in seg_locations:
+                next_loc = seg_locations[seg_indices[j]]
+                break
+        if next_loc:
+            seg_bearings[seg_idx] = bearing_deg(lat1, lon1, *next_loc)
+        elif i > 0 and seg_indices[i - 1] in seg_bearings:
+            seg_bearings[seg_idx] = seg_bearings[seg_indices[i - 1]]
+
+    def classify_wind(travel_bearing, wind_from_direction):
+        """Classify wind relative to travel direction.
+
+        wind_from_direction: meteorological convention — direction wind comes FROM.
+        Returns (relative_angle, classification).
+        """
+        if travel_bearing is None or wind_from_direction is None:
+            return None, None
+        # Angle between travel direction and where wind comes from
+        angle = abs((travel_bearing - wind_from_direction + 180) % 360 - 180)
+        if angle < 45:
+            return round(angle, 1), 'headwind'
+        elif angle > 135:
+            return round(angle, 1), 'tailwind'
+        else:
+            return round(angle, 1), 'crosswind'
+
     # For each segment, find forecast closest to arrival time and score it
     segments = []
     total_weighted_score = 0.0
     total_weight = 0.0
 
-    for seg_idx in range(5):
-        # Arrival time at this segment: segment_idx/4 of total duration
-        fraction = seg_idx / 4.0
+    for i, seg_idx in enumerate(seg_indices):
+        # Arrival time: fraction of total duration based on segment position
+        fraction = i / max(1, num_segments - 1) if num_segments > 1 else 0.0
         arrival = start_time + timedelta(hours=total_hours * fraction)
 
         forecasts = weather_by_segment.get(seg_idx, [])
@@ -251,6 +322,7 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
         precip_mm = closest.get('precip_mm') or 0.0
         wind_kmh = closest.get('wind_kmh') or 0.0
         gust_kmh = closest.get('gust_kmh') or 0.0
+        wind_direction = closest.get('wind_direction')
 
         temp_penalty = 0.0
         if temp_c < 15:
@@ -268,10 +340,14 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
         )
         score = max(0, min(10, raw_score))
 
-        # Weight: each segment is 1/5 of the journey (equal weights)
-        weight = 1.0 / 5.0
+        # Weight: equal weights across all segments
+        weight = 1.0 / num_segments
         total_weighted_score += score * weight
         total_weight += weight
+
+        # Relative wind classification
+        travel_bearing = seg_bearings.get(seg_idx)
+        rel_angle, rel_wind = classify_wind(travel_bearing, wind_direction)
 
         segments.append({
             'segment_index': seg_idx,
@@ -282,6 +358,10 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
             'precip_prob': precip_prob,
             'precip_mm': precip_mm,
             'wind_kmh': wind_kmh,
+            'wind_direction': wind_direction,
+            'travel_bearing': round(travel_bearing, 1) if travel_bearing is not None else None,
+            'relative_wind_angle': rel_angle,
+            'relative_wind': rel_wind,
             'gust_kmh': gust_kmh,
             'weather_code': closest.get('weather_code'),
         })

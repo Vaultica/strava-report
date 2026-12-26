@@ -55,6 +55,10 @@ class SegmentScore(BaseModel):
     precip_prob: Optional[int] = None
     precip_mm: Optional[float] = None
     wind_kmh: Optional[float] = None
+    wind_direction: Optional[float] = None
+    travel_bearing: Optional[float] = None
+    relative_wind_angle: Optional[float] = None
+    relative_wind: Optional[str] = None
     gust_kmh: Optional[float] = None
     weather_code: Optional[int] = None
 
