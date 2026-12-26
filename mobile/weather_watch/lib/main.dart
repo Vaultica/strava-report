@@ -49,6 +49,12 @@ class _MainScreenState extends State<MainScreen> {
   bool _loading = false;
   Position? _userPosition;
 
+  // Geo search filter
+  double? _geoLat;
+  double? _geoLon;
+  String? _geoPlaceName;
+  static const double _geoRadiusKm = 10;
+
   @override
   void initState() {
     super.initState();
@@ -158,14 +164,27 @@ class _MainScreenState extends State<MainScreen> {
     }
     try {
       final api = ApiClient(baseUrl: _baseUrl, apiKey: _apiKey);
+      final hasGeo = _geoLat != null && _geoLon != null;
       final results = await Future.wait([
         api.getWindows(),
-        api.getRoutes(),
+        api.getRoutes(
+          lat: hasGeo ? _geoLat : null,
+          lon: hasGeo ? _geoLon : null,
+          radiusKm: hasGeo ? _geoRadiusKm : null,
+        ),
         api.getAlerts(),
       ]);
+      var routes = results[1] as List<RouteSummary>;
+      var windows = results[0] as List<WeatherWindow>;
+      // When geo filter is active, API returns only nearby routes —
+      // also filter windows to match those routes
+      if (hasGeo) {
+        final routeIds = routes.map((r) => r.routeId).toSet();
+        windows = windows.where((w) => routeIds.contains(w.routeId)).toList();
+      }
       setState(() {
-        _windows = results[0] as List<WeatherWindow>;
-        _routes = results[1] as List<RouteSummary>;
+        _windows = windows;
+        _routes = routes;
         _alerts = results[2] as List<Alert>;
         _loading = false;
       });
@@ -177,6 +196,80 @@ class _MainScreenState extends State<MainScreen> {
         );
       }
     }
+  }
+
+  Future<void> _openSearchDialog() async {
+    final controller = TextEditingController(text: _geoPlaceName ?? '');
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Search by location'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Place',
+            hintText: 'e.g. Provence, France',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (_) => Navigator.pop(ctx, 'search'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'search'),
+            child: const Text('Search'),
+          ),
+        ],
+      ),
+    );
+    if (result == null) return;
+    final query = controller.text.trim();
+    if (query.isEmpty) return;
+
+    final api = ApiClient(baseUrl: _baseUrl, apiKey: _apiKey);
+    setState(() => _loading = true);
+    try {
+      final geo = await api.geocodePlace(query);
+      if (geo == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Place not found: $query')),
+          );
+        }
+        setState(() => _loading = false);
+        return;
+      }
+      setState(() {
+        _geoLat = geo.$1;
+        _geoLon = geo.$2;
+        _geoPlaceName = geo.$3;
+        // Clear filters that conflict with geo search (distance, surface,
+        // elevation, near-me — all filter by something other than the place)
+        _filters = FilterState(timeFilter: _filters.timeFilter);
+      });
+      await _saveFilters();
+      await _loadData();
+    } catch (e) {
+      setState(() => _loading = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Search error: $e')),
+        );
+      }
+    }
+  }
+
+  void _clearGeoFilter() {
+    setState(() {
+      _geoLat = null;
+      _geoLon = null;
+      _geoPlaceName = null;
+    });
+    _loadData();
   }
 
   @override
@@ -200,6 +293,11 @@ class _MainScreenState extends State<MainScreen> {
     return Scaffold(
       appBar: AppBar(
         centerTitle: true,
+        leading: IconButton(
+          icon: const Icon(Icons.search),
+          onPressed: _openSearchDialog,
+          tooltip: 'Search by location',
+        ),
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -232,9 +330,38 @@ class _MainScreenState extends State<MainScreen> {
             ),
         ],
       ),
-      body: _loading && _windows.isEmpty
-          ? const Center(child: CircularProgressIndicator())
-          : screens[_index],
+      body: Column(
+        children: [
+          if (_geoPlaceName != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: Colors.blue[50],
+              child: Row(
+                children: [
+                  const Icon(Icons.location_on, size: 18, color: Colors.blue),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Within ${_geoRadiusKm.toInt()}km of $_geoPlaceName',
+                      style: const TextStyle(fontSize: 13),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _clearGeoFilter,
+                    child: const Text('Clear', style: TextStyle(fontSize: 13)),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: _loading && _windows.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : screens[_index],
+          ),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),

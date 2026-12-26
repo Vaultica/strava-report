@@ -115,11 +115,11 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
 
-      // Near me filter
+      // Near me filter — show routes with unknown distance (missing coords, issue #69)
       if (filters.nearMeOnly && pos != null) {
         if (route == null) return false;
         final dist = route.distanceFrom(pos.latitude, pos.longitude);
-        if (dist == null || dist > _nearMeRadiusKm) return false;
+        if (dist != null && dist > _nearMeRadiusKm) return false;
       }
       return true;
     }).toList();
@@ -160,10 +160,6 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final windows = _filterWindows();
     final filters = widget.filters;
-
-    if (windows.isEmpty) {
-      return Center(child: Text('No windows found'));
-    }
 
     // Group by day
     final byDay = <String, List<WeatherWindow>>{};
@@ -361,6 +357,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
+            ),
+          if (days.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: Text('No windows found')),
             ),
           // Windows grouped by day
           for (final day in days) ...[
