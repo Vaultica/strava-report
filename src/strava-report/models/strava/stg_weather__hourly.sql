@@ -5,8 +5,9 @@
 
 -- Staging: dedupe raw hourly forecasts, keep latest ingested_at per
 -- (route_id, segment_index, forecast_time). Cast types and join route metadata.
--- segment_index (0-4): start, 25%, 50%, 75%, end — multi-point sampling for
--- time-aware route scoring (issue #50).
+-- segment_index: variable per route (0 to N), ~10km distance-based segments.
+-- Multi-point sampling for time-aware route scoring (issue #50) and
+-- relative wind direction analysis (issue #70).
 with deduped as (
   select
     route_id,
@@ -18,6 +19,7 @@ with deduped as (
     precip_mm,
     precip_prob,
     wind_kmh,
+    wind_direction,
     gust_kmh,
     weather_code,
     ingested_at
@@ -38,6 +40,7 @@ select
   d.precip_mm,
   d.precip_prob,
   d.wind_kmh,
+  d.wind_direction,
   d.gust_kmh,
   d.weather_code,
   r.name as route_name,

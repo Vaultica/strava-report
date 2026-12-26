@@ -13,20 +13,30 @@
 --         - temp_penalty(temp_c)          (0 inside 8-22C)
 --   clamp to [0, 10]
 --
--- Uses segment_index = 2 (midpoint) for backward compatibility.
+-- Uses the middle segment per route (dynamic: floor(max_segment_index / 2)).
+-- Segment count varies by route length (~10km segments, issue #70).
 -- TODO(issue #50 item 4): replace with time-aware scoring that uses all
--- 5 segments weighted by predicted arrival time.
-with hourly AS (
+-- segments weighted by predicted arrival time.
+with route_midpoints AS (
+  SELECT
+    route_id,
+    CAST(FLOOR(MAX(segment_index) / 2) AS INT64) AS mid_segment_index
+  FROM {{ ref('stg_weather__hourly') }}
+  GROUP BY route_id
+),
+hourly AS (
   select
-    *,
+    h.*,
     -- Prior 24h precipitation (range-based lookback)
-    sum(precip_mm) over (
-      partition by route_id, segment_index
-      order by unix_seconds(forecast_time)
+    sum(h.precip_mm) over (
+      partition by h.route_id, h.segment_index
+      order by unix_seconds(h.forecast_time)
       range between 86400 preceding and 3600 preceding
     ) as precip_24h
-  from {{ ref('stg_weather__hourly') }}
-  where segment_index = 2  -- midpoint; item 4 will use all segments
+  from {{ ref('stg_weather__hourly') }} h
+  inner join route_midpoints m
+    on h.route_id = m.route_id
+    and h.segment_index = m.mid_segment_index
 ),
 
 -- Assign each hour to a 3h slot (aligned to 00:00, 03:00, 06:00, ...)
