@@ -24,7 +24,10 @@ class RouteDetailScreen extends StatefulWidget {
 }
 
 class _RouteDetailScreenState extends State<RouteDetailScreen> {
-  static const String _baseUrl = 'https://weather-api-759946514926.europe-west2.run.app';
+  static const _apiEnv = String.fromEnvironment('API_ENV', defaultValue: 'prod');
+  static const String _baseUrl = _apiEnv == 'qa'
+      ? 'https://weather-api-qa-759946514926.europe-west2.run.app'
+      : 'https://weather-api-759946514926.europe-west2.run.app';
 
   double _speedMultiplier = 1.0;
   DateTime _startTime = DateTime.now();
