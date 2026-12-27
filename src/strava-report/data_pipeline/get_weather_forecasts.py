@@ -165,7 +165,7 @@ def fetch_open_meteo(lat, lon):
         'longitude': lon,
         'hourly': HOURLY_FIELDS,
         'forecast_days': 7,
-        'timezone': 'auto',
+        'timezone': 'UTC',
     }
     response = requests.get(OPEN_METEO_BASE, params=params, timeout=TIMEOUT_S)
     response.raise_for_status()
@@ -189,7 +189,7 @@ def build_rows(segments, lat, lon, forecast_data, ingested_at):
 
     rows = []
     for i, time_str in enumerate(times):
-        # Open-Meteo returns local time; convert to UTC timestamp
+        # Open-Meteo returns UTC time (timezone='UTC'); label as UTC timestamp
         forecast_time = datetime.fromisoformat(time_str).replace(
             tzinfo=timezone.utc
         )
