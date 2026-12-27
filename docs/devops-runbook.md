@@ -125,17 +125,28 @@ gcloud storage buckets add-iam-policy-binding gs://secret-compass-181513_cloudbu
 
 ```bash
 # Create
+# NOTE: 4 CPU / 16Gi is required — the pipeline accumulates ~1.35M rows in
+# memory before loading (512Mi OOMs around cell 141/2144). Memory is capped
+# at 4Gi per CPU, hence 4 CPU for 16Gi. Timeout 3600s covers slow runs.
  gcloud run jobs create weather-pipeline-job \
   --image=europe-west2-docker.pkg.dev/secret-compass-181513/strava-repo/weather-pipeline:latest \
   --project=secret-compass-181513 \
   --region=europe-west2 \
   --set-env-vars="ROUTES_DATASET=strava" \
   --max-retries=1 \
-  --task-timeout=600s
+  --cpu=4 \
+  --memory=16Gi \
+  --task-timeout=3600s
 
 # Update image
  gcloud run jobs update weather-pipeline-job \
   --image=europe-west2-docker.pkg.dev/secret-compass-181513/strava-repo/weather-pipeline:latest \
+  --project=secret-compass-181513 \
+  --region=europe-west2
+
+# Update resources (memory is capped at 4Gi per CPU)
+ gcloud run jobs update weather-pipeline-job \
+  --cpu=4 --memory=16Gi --task-timeout=3600s \
   --project=secret-compass-181513 \
   --region=europe-west2
 
@@ -148,14 +159,46 @@ gcloud storage buckets add-iam-policy-binding gs://secret-compass-181513_cloudbu
 ### Cloud Scheduler
 
 ```bash
+# IAM prerequisites (both were missing and caused silent failures):
+
+# 1. Invoker on the job for the caller SA
+gcloud run jobs add-iam-policy-binding weather-pipeline-job \
+  --member="serviceAccount:759946514926-compute@developer.gserviceaccount.com" \
+  --role="roles/run.invoker" \
+  --project=secret-compass-181513 \
+  --region=europe-west2
+
+# 2. Token minter: the Cloud Scheduler service agent needs permission to
+#    mint tokens as the caller SA
+gcloud iam service-accounts add-iam-policy-binding \
+  759946514926-compute@developer.gserviceaccount.com \
+  --member="serviceAccount:service-759946514926@gcp-sa-cloudscheduler.iam.gserviceaccount.com" \
+  --role="roles/iam.serviceAccountTokenCreator" \
+  --project=secret-compass-181513
+
 # Create scheduler (every 3h at :00 UTC)
+# NOTE: uses OAuth access tokens, NOT OIDC — the run.googleapis.com admin
+# endpoint rejected OIDC ID tokens (401) regardless of audience. The URI must
+# be the v2 format; the older apis/run.v1/namespaces/... path returns 404.
 gcloud scheduler jobs create http weather-ingestion-scheduler \
   --schedule="0 */3 * * *" \
-  --uri="https://europe-west2-run.googleapis.com/apis/run.v1/namespaces/secret-compass-181513/jobs/weather-pipeline-job:run" \
+  --uri="https://run.googleapis.com/v2/projects/secret-compass-181513/locations/europe-west2/jobs/weather-pipeline-job:run" \
   --http-method=POST \
-  --oidc-service-account-email="759946514926-compute@developer.gserviceaccount.com" \
+  --oauth-service-account-email="759946514926-compute@developer.gserviceaccount.com" \
+  --oauth-token-scope="https://www.googleapis.com/auth/cloud-platform" \
   --project=secret-compass-181513 \
   --location=europe-west2
+
+# Trigger manually (exercises the same chain as the schedule)
+gcloud scheduler jobs run weather-ingestion-scheduler \
+  --project=secret-compass-181513 \
+  --location=europe-west2
+
+# Troubleshooting: check the last attempt result and the executions log
+# (log name: cloudscheduler.googleapis.com/executions).
+# status.code 5 = NOT_FOUND (wrong URI); UNAUTHENTICATED = auth/IAM config.
+gcloud scheduler jobs describe weather-ingestion-scheduler \
+  --project=secret-compass-181513 --location=europe-west2
 ```
 
 ---
@@ -235,6 +278,8 @@ gcloud artifacts repositories list \
   --location=europe-west2
 
 # Build and push weather pipeline image
+# Build from a clean origin/main checkout (see scripts/deploy.sh) so the
+# image can never silently go stale vs the deployed code.
 cd src/strava-report
 gcloud builds submit --config cloudbuild.weather.yaml \
   --project=secret-compass-181513 \
