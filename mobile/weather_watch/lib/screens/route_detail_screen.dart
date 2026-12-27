@@ -276,20 +276,6 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                         'Start: ${_startTime.day}/${_startTime.month} ${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}',
                       ),
                     ),
-                    if (route.externalUrl != null) ...[
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: _openExternal,
-                          icon: Icon(Icons.open_in_new, size: 18, color: _sourceColor),
-                          label: Text('View on $_sourceLabel', style: TextStyle(color: _sourceColor)),
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: _sourceColor),
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -418,6 +404,20 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
+              if (route.externalUrl != null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _openExternal,
+                    icon: Icon(Icons.open_in_new, size: 18, color: _sourceColor),
+                    label: Text('View on $_sourceLabel', style: TextStyle(color: _sourceColor)),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: _sourceColor),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               Card(
                 clipBehavior: Clip.antiAlias,
                 child: AspectRatio(
@@ -653,7 +653,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   }
 
   /// Wind direction arrow rotated relative to travel direction.
-  /// Arrow points where wind comes FROM, relative to direction of travel.
+  /// Arrow points where wind PUSHES the rider (not where it comes from).
+  /// Headwind = arrow points backward (against travel), tailwind = forward.
   /// Size and opacity scale with wind speed (light wind = smaller/lighter).
   Widget _windArrow(SegmentScore seg) {
     final windKmh = seg.windKmh ?? 0;
@@ -662,9 +663,11 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     // Opacity scales with wind speed: 0.3 at 0km/h, 1.0 at 20+km/h
     final opacity = (0.3 + (windKmh / 20 * 0.7)).clamp(0.3, 1.0);
 
-    // Rotation: where wind comes FROM relative to travel direction.
-    // 0° = ahead (headwind), 90° = right, 180° = behind (tailwind), 270° = left.
-    final relativeBearing = ((seg.windDirection! - seg.travelBearing!) % 360 + 360) % 360;
+    // Rotation: direction wind pushes rider, relative to travel direction.
+    // windDirection = where wind comes FROM. Add 180° to get where it pushes TO.
+    // 0° = pushes forward (tailwind), 180° = pushes backward (headwind),
+    // 90° = pushes right, 270° = pushes left.
+    final relativeBearing = ((seg.windDirection! - seg.travelBearing! + 180) % 360 + 360) % 360;
 
     return Tooltip(
       message: '${seg.relativeWind ?? ""} (${seg.relativeWindAngle?.toStringAsFixed(0) ?? ""}°)',

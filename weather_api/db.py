@@ -26,7 +26,11 @@ def query(sql: str) -> list[dict]:
 
 
 def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> list[dict]:
-    """Best window per route per day, sorted by score."""
+    """Best window per route per day, sorted by score.
+
+    Only considers slots starting 06:00-12:00 (9am +/- 3h) — a 3pm start
+    for a long ride means riding in darkness.
+    """
     hour_filter = f"AND EXTRACT(HOUR FROM w.slot_start) = {start_hour}" if start_hour is not None else ""
     sql = f"""
     SELECT
@@ -47,6 +51,7 @@ def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> 
       ON r.route_key = w.route_id
     WHERE w.slot_start >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {days} DAY)
       AND w.score >= {min_score}
+      AND EXTRACT(HOUR FROM w.slot_start) BETWEEN 6 AND 12
       {hour_filter}
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY w.route_id, DATE(w.slot_start)
@@ -114,6 +119,7 @@ def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = No
         ) as rn
       FROM `{PROJECT_ID}.{DATASET}.route_weather_windows`
       WHERE slot_start >= CURRENT_TIMESTAMP()
+        AND EXTRACT(HOUR FROM slot_start) BETWEEN 6 AND 12
     )
     SELECT
         r.route_key as route_id,
@@ -338,16 +344,25 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
             - 0.15 * max(0, gust_kmh - 30)
             - temp_penalty
         )
-        score = max(0, min(10, raw_score))
+
+        # Relative wind classification
+        travel_bearing = seg_bearings.get(seg_idx)
+        rel_angle, rel_wind = classify_wind(travel_bearing, wind_direction)
+
+        # Wind adjustment: headwind penalises, tailwind boosts.
+        # Scaled by wind speed — stronger wind = bigger effect.
+        wind_adjustment = 0.0
+        if rel_wind == 'headwind' and wind_kmh > 0:
+            wind_adjustment = -0.12 * wind_kmh   # 20km/h headwind = -2.4
+        elif rel_wind == 'tailwind' and wind_kmh > 0:
+            wind_adjustment = 0.06 * wind_kmh    # 20km/h tailwind = +1.2
+
+        score = max(0, min(10, raw_score + wind_adjustment))
 
         # Weight: equal weights across all segments
         weight = 1.0 / num_segments
         total_weighted_score += score * weight
         total_weight += weight
-
-        # Relative wind classification
-        travel_bearing = seg_bearings.get(seg_idx)
-        rel_angle, rel_wind = classify_wind(travel_bearing, wind_direction)
 
         segments.append({
             'segment_index': seg_idx,
@@ -423,10 +438,15 @@ def get_route_detail(route_id: str) -> dict:
         if i >= len(elevations):
             break
         lat, lon = coords[idx][0], coords[idx][1]
+        elev = elevations[i]
+        # Clamp negative elevations — EU-DEM datum artifacts below sea level
+        # are noise for cycling (e.g. -19m in the Thames valley).
+        if elev is not None and elev < 0:
+            elev = 0.0
         points.append({
             'lat': round(lat, 6),
             'lon': round(lon, 6),
-            'elevation': elevations[i],
+            'elevation': elev,
         })
 
     return {
