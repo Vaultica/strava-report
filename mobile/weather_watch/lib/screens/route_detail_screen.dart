@@ -526,7 +526,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
 
     return LineChart(
       LineChartData(
-        minY: minElev - padding,
+        // Clamp minY to 0 — elevation below sea level is not meaningful for cycling
+        minY: (minElev - padding).clamp(0.0, double.infinity),
         maxY: maxElev + padding,
         gridData: const FlGridData(show: false),
         titlesData: FlTitlesData(
