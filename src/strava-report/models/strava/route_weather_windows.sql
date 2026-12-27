@@ -1,5 +1,11 @@
 {{ config(
     materialized='table',
+    partition_by={
+        'field': 'slot_start',
+        'data_type': 'timestamp',
+        'granularity': 'day',
+    },
+    cluster_by=['route_id'],
     enabled=True
 ) }}
 
