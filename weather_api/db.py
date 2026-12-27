@@ -28,8 +28,9 @@ def query(sql: str) -> list[dict]:
 def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> list[dict]:
     """Best window per route per day, sorted by score.
 
-    Only considers slots starting 06:00-12:00 (9am +/- 3h) — a 3pm start
-    for a long ride means riding in darkness.
+    Returns all slots (no hour constraint) — the client filters by time
+    (now, +2h, +6h, tomorrow). The 6-12h constraint applies only to
+    get_routes() best_window suggestions.
     """
     hour_filter = f"AND EXTRACT(HOUR FROM w.slot_start) = {start_hour}" if start_hour is not None else ""
     sql = f"""
@@ -51,7 +52,6 @@ def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> 
       ON r.route_key = w.route_id
     WHERE w.slot_start >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {days} DAY)
       AND w.score >= {min_score}
-      AND EXTRACT(HOUR FROM w.slot_start) BETWEEN 6 AND 12
       {hour_filter}
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY w.route_id, DATE(w.slot_start)
