@@ -174,6 +174,7 @@ class SegmentScore {
   final String? relativeWind;
   final double? gustKmh;
   final int? weatherCode;
+  final int? isDay;
 
   SegmentScore({
     required this.segmentIndex,
@@ -190,6 +191,7 @@ class SegmentScore {
     this.relativeWind,
     this.gustKmh,
     this.weatherCode,
+    this.isDay,
   });
 
   factory SegmentScore.fromJson(Map<String, dynamic> json) => SegmentScore(
@@ -207,6 +209,7 @@ class SegmentScore {
         relativeWind: json['relative_wind'] as String?,
         gustKmh: (json['gust_kmh'] as num?)?.toDouble(),
         weatherCode: json['weather_code'] as int?,
+        isDay: json['is_day'] as int?,
       );
 }
 

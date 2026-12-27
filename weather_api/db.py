@@ -222,7 +222,8 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
         wind_kmh,
         wind_direction,
         gust_kmh,
-        weather_code
+        weather_code,
+        is_day
     FROM `{PROJECT_ID}.{DATASET}.stg_weather__hourly`
     WHERE route_id = '{route_id}'
       AND forecast_time >= TIMESTAMP('{start_time.isoformat()}')
@@ -379,6 +380,7 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
             'relative_wind': rel_wind,
             'gust_kmh': gust_kmh,
             'weather_code': closest.get('weather_code'),
+            'is_day': closest.get('is_day'),
         })
 
     overall_score = round(total_weighted_score / total_weight, 2) if total_weight > 0 else 0.0

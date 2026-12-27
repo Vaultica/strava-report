@@ -318,7 +318,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                             const SizedBox(height: 4),
                             Text(
                               '${_rideScore!.totalDurationHours.toStringAsFixed(1)}h ride · '
-                              '${_rideScore!.predictedSpeedKmh.toStringAsFixed(0)} km/h',
+                              '${_rideScore!.predictedSpeedKmh.toStringAsFixed(0)} km/h'
+                              '${_darknessSummary()}',
                               style: TextStyle(color: Colors.grey[600]),
                             ),
                           ],
@@ -601,6 +602,12 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
               ),
             ),
+            // Darkness indicator (issue #72) — moon only, daylight needs no icon
+            if (seg.isDay == 0)
+              const Padding(
+                padding: EdgeInsets.only(right: 4),
+                child: Icon(Icons.dark_mode_outlined, size: 16, color: Colors.indigo),
+              ),
             const SizedBox(width: 8),
             // Weather condition icon
             if (seg.weatherCode != null)
@@ -642,6 +649,16 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         ),
       ),
     );
+  }
+
+  /// "% in darkness" summary for the ride score header (issue #72).
+  /// Hidden when no segment is dark or is_day data is missing (pre-migration rows).
+  String _darknessSummary() {
+    final withData = _rideScore!.segments.where((s) => s.isDay != null).toList();
+    if (withData.isEmpty) return '';
+    final dark = withData.where((s) => s.isDay == 0).length;
+    if (dark == 0) return '';
+    return ' · ${(dark / withData.length * 100).round()}% in darkness';
   }
 
   /// Wind direction arrow rotated relative to travel direction.

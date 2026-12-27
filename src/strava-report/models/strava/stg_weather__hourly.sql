@@ -22,6 +22,7 @@ with deduped as (
     wind_direction,
     gust_kmh,
     weather_code,
+    is_day,
     ingested_at
   from {{ source('strava', 'raw_hourly_forecast') }}
   qualify row_number() over (
@@ -43,6 +44,7 @@ select
   d.wind_direction,
   d.gust_kmh,
   d.weather_code,
+  d.is_day,
   r.name as route_name,
   r.source as route_source,
   r.distance_km,
