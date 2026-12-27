@@ -2,6 +2,17 @@
 
 import 'dart:math' as math;
 
+/// Clean up API labels: replace underscores with spaces, capitalize words.
+/// e.g. "Mtb_easy" → "Mtb Easy", "road_race" → "Road Race"
+String _cleanLabel(String raw) {
+  if (raw.isEmpty) return raw;
+  return raw
+      .replaceAll('_', ' ')
+      .split(' ')
+      .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+      .join(' ');
+}
+
 class WeatherWindow {
   final String routeId;
   final String? routeName;
@@ -93,8 +104,8 @@ class RouteSummary {
         elevationGain: (json['elevation_gain'] as num?)?.toDouble(),
         startLat: (json['start_lat'] as num?)?.toDouble(),
         startLng: (json['start_lng'] as num?)?.toDouble(),
-        typeLabel: json['type_label'] as String,
-        surfaceClass: json['surface_class'] as String,
+        typeLabel: _cleanLabel(json['type_label'] as String? ?? ''),
+        surfaceClass: _cleanLabel(json['surface_class'] as String? ?? ''),
         predictedSpeedKmh: (json['predicted_speed_kmh'] as num?)?.toDouble(),
         speedConfidence: json['speed_confidence'] as String?,
         bestWindow: json['best_window'] != null

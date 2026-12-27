@@ -583,8 +583,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   }
 
   Widget _segmentRow(SegmentScore seg) {
-    final hour = seg.arrivalTime.hour.toString().padLeft(2, '0');
-    final min = seg.arrivalTime.minute.toString().padLeft(2, '0');
+    // API returns UTC times; convert to device local time for display
+    final localArrival = seg.arrivalTime.toLocal();
+    final hour = localArrival.hour.toString().padLeft(2, '0');
+    final min = localArrival.minute.toString().padLeft(2, '0');
     return Card(
       margin: const EdgeInsets.only(bottom: 4),
       child: Padding(
@@ -623,23 +625,12 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                     const SizedBox(width: 8),
                   ],
                   if (seg.windKmh != null && seg.windKmh! > 0) ...[
-                    // Wind direction arrow (issue #70)
+                    // Wind direction arrow (issue #70) — color conveys head/tail/crosswind
                     if (seg.travelBearing != null && seg.windDirection != null)
                       _windArrow(seg),
                     Icon(Icons.air, size: 16, color: seg.windKmh! > 25 ? Colors.orange : Colors.grey[600]),
                     const SizedBox(width: 2),
                     Text('${seg.windKmh!.round()} km/h', style: const TextStyle(fontSize: 12)),
-                    if (seg.relativeWind != null) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        seg.relativeWind!,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: _relativeWindColor(seg.relativeWind!),
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
                     const SizedBox(width: 8),
                   ],
                 ],
