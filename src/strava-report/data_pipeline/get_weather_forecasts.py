@@ -34,7 +34,7 @@ SEGMENT_KM = 10.0  # Distance-based segmentation: one segment per ~10km
 
 HOURLY_FIELDS = (
     'temperature_2m,precipitation,precipitation_probability,'
-    'wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code'
+    'wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,is_day'
 )
 
 TABLE_SCHEMA = [
@@ -51,6 +51,7 @@ TABLE_SCHEMA = [
     {'name': 'wind_direction', 'type': 'FLOAT'},
     {'name': 'gust_kmh', 'type': 'FLOAT'},
     {'name': 'weather_code', 'type': 'INTEGER'},
+    {'name': 'is_day', 'type': 'INTEGER'},
 ]
 
 
@@ -186,6 +187,7 @@ def build_rows(segments, lat, lon, forecast_data, ingested_at):
     wind_dir = hourly.get('wind_direction_10m', [])
     gusts = hourly.get('wind_gusts_10m', [])
     codes = hourly.get('weather_code', [])
+    is_day = hourly.get('is_day', [])
 
     rows = []
     for i, time_str in enumerate(times):
@@ -208,6 +210,7 @@ def build_rows(segments, lat, lon, forecast_data, ingested_at):
                 'wind_direction': wind_dir[i] if i < len(wind_dir) else None,
                 'gust_kmh': gusts[i] if i < len(gusts) else None,
                 'weather_code': codes[i] if i < len(codes) else None,
+                'is_day': is_day[i] if i < len(is_day) else None,
             })
     return rows
 

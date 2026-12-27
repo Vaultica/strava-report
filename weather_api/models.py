@@ -61,6 +61,7 @@ class SegmentScore(BaseModel):
     relative_wind: Optional[str] = None
     gust_kmh: Optional[float] = None
     weather_code: Optional[int] = None
+    is_day: Optional[int] = None
 
 
 class RideScore(BaseModel):
