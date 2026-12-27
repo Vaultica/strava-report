@@ -52,6 +52,7 @@ class _MainScreenState extends State<MainScreen> {
   List<Alert> _alerts = [];
   bool _loading = false;
   Position? _userPosition;
+  DateTime? _lastUpdated;
 
   // Geo search filter
   double? _geoLat;
@@ -191,6 +192,7 @@ class _MainScreenState extends State<MainScreen> {
         _routes = routes;
         _alerts = results[2] as List<Alert>;
         _loading = false;
+        _lastUpdated = DateTime.now();
       });
     } catch (e) {
       setState(() => _loading = false);
@@ -284,6 +286,7 @@ class _MainScreenState extends State<MainScreen> {
         routes: _routes,
         userPosition: _userPosition,
         filters: _filters,
+        lastUpdated: _lastUpdated,
         onFiltersChanged: (f) => setState(() {
           _filters = f;
           _saveFilters();

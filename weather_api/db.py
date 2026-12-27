@@ -52,6 +52,8 @@ def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> 
       ON r.route_key = w.route_id
     WHERE w.slot_start >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {days} DAY)
       AND w.score >= {min_score}
+      AND r.name IS NOT NULL
+      AND r.distance_km IS NOT NULL
       {hour_filter}
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY w.route_id, DATE(w.slot_start)
@@ -83,6 +85,7 @@ def get_route_windows(route_id: str, day: str = None) -> list[dict]:
     JOIN `{PROJECT_ID}.{DATASET}.routes_features` r
       ON r.route_key = w.route_id
     WHERE w.route_id = '{route_id}'
+      AND r.name IS NOT NULL
       {day_filter}
     ORDER BY w.slot_start
     """
@@ -156,6 +159,8 @@ def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = No
     LEFT JOIN best_windows w
       ON w.route_id = r.route_key AND w.rn = 1
     WHERE 1=1 {geo_filter}
+      AND r.name IS NOT NULL
+      AND r.distance_km IS NOT NULL
     ORDER BY w.score DESC NULLS LAST
     """
     return query(sql)
@@ -205,6 +210,8 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
     route = route_rows[0]
 
     distance_km = route['distance_km']
+    if distance_km is None:
+        return {'error': 'Route has no distance data'}
     base_speed = route.get('predicted_speed_kmh') or 20.0  # fallback 20 km/h
     effective_speed = base_speed * speed_multiplier
     total_hours = distance_km / effective_speed if effective_speed > 0 else 1.0

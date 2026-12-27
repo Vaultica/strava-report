@@ -12,6 +12,7 @@ class HomeScreen extends StatefulWidget {
   final List<RouteSummary> routes;
   final Position? userPosition;
   final FilterState filters;
+  final DateTime? lastUpdated;
   final ValueChanged<FilterState> onFiltersChanged;
   final VoidCallback onOpenFilterSheet;
   final Future<void> Function() onRefresh;
@@ -22,6 +23,7 @@ class HomeScreen extends StatefulWidget {
     required this.routes,
     this.userPosition,
     required this.filters,
+    this.lastUpdated,
     required this.onFiltersChanged,
     required this.onOpenFilterSheet,
     required this.onRefresh,
@@ -41,11 +43,19 @@ class _HomeScreenState extends State<HomeScreen> {
   // Near-me radius in km
   static const double _nearMeRadiusKm = 50;
 
+  String _timeAgo(DateTime dt) {
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
   List<WeatherWindow> _filterWindows() {
     final now = DateTime.now();
     final pos = widget.userPosition;
     final filters = widget.filters;
-    return widget.windows.where((w) {
+    final matching = widget.windows.where((w) {
       // Hide early morning slots (before 9am default start)
       if (w.slotStart.hour < _defaultStartHour) return false;
 
@@ -124,6 +134,16 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       return true;
     }).toList();
+
+    // Dedupe: one card per route, keep highest-scoring matching window
+    final bestByRoute = <String, WeatherWindow>{};
+    for (final w in matching) {
+      final existing = bestByRoute[w.routeId];
+      if (existing == null || w.score > existing.score) {
+        bestByRoute[w.routeId] = w;
+      }
+    }
+    return bestByRoute.values.toList();
   }
 
   Future<void> _pickDate() async {
@@ -363,6 +383,15 @@ class _HomeScreenState extends State<HomeScreen> {
             const Padding(
               padding: EdgeInsets.all(32),
               child: Center(child: Text('No windows found')),
+            ),
+          // Forecast vintage label
+          if (widget.lastUpdated != null && days.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Text(
+                'Forecasts updated ${_timeAgo(widget.lastUpdated!)}',
+                style: TextStyle(fontSize: 11, color: Colors.grey[500]),
+              ),
             ),
           // Windows grouped by day
           for (final day in days) ...[
