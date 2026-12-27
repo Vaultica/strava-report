@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Fetch weather forecasts from Open-Meteo for all routes and land into BigQuery.
 
-For each route, samples 5 points along the route (start, 25%, 50%, 75%, end),
-batches by location cell (~0.1 degree grid), fetches hourly forecast from
-Open-Meteo, and appends to raw_hourly_forecast with a segment_index (0-4).
+For each route, splits into ~10km segments by accumulated distance along
+coords_json, samples the midpoint of each segment, batches by location cell
+(~0.1 degree grid), fetches hourly forecast from Open-Meteo, and appends
+to raw_hourly_forecast with a variable segment_index (0 to N per route).
 
-Multi-point sampling is the foundation for time-aware route scoring (issue #50).
+Segment count varies by route length. Foundation for time-aware route
+scoring (issue #50) and relative wind direction analysis (issue #70).
 """
 
 import argparse
@@ -28,11 +30,11 @@ DESTINATION_TABLE = f'{PROJECT_ID}.{DATASET}.raw_hourly_forecast'
 OPEN_METEO_BASE = 'https://api.open-meteo.com/v1/forecast'
 CELL_PRECISION = 1  # ~0.1 degree grid (~11km)
 TIMEOUT_S = 30
-SEGMENT_COUNT = 5  # start, 25%, 50%, 75%, end
+SEGMENT_KM = 10.0  # Distance-based segmentation: one segment per ~10km
 
 HOURLY_FIELDS = (
     'temperature_2m,precipitation,precipitation_probability,'
-    'wind_speed_10m,wind_gusts_10m,weather_code'
+    'wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code'
 )
 
 TABLE_SCHEMA = [
@@ -46,6 +48,7 @@ TABLE_SCHEMA = [
     {'name': 'precip_mm', 'type': 'FLOAT'},
     {'name': 'precip_prob', 'type': 'INTEGER'},
     {'name': 'wind_kmh', 'type': 'FLOAT'},
+    {'name': 'wind_direction', 'type': 'FLOAT'},
     {'name': 'gust_kmh', 'type': 'FLOAT'},
     {'name': 'weather_code', 'type': 'INTEGER'},
 ]
@@ -88,11 +91,26 @@ def get_routes():
     return gbq.read_gbq(query, project_id=PROJECT_ID)
 
 
-def get_route_segment_points(row):
-    """Sample SEGMENT_COUNT points along the route: start, 25%, 50%, 75%, end.
+def haversine_km(lat1, lon1, lat2, lon2):
+    """Distance between two lat/lon points in km."""
+    import math
+    r = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (math.sin(dlat / 2) ** 2 +
+         math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) *
+         math.sin(dlon / 2) ** 2)
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
-    Returns a list of (lat, lon) tuples, one per segment index (0-4).
-    Falls back to the start point repeated for all segments if coords_json
+
+def get_route_segment_points(row, segment_km=10.0):
+    """Split route into segments of ~segment_km each by accumulated distance.
+
+    Returns a list of (lat, lon) tuples — the midpoint of each segment,
+    used as the weather sampling point. Segment count varies by route length:
+    a 25km route gets 3 segments, a 100km route gets 10.
+
+    Falls back to the start point as a single segment if coords_json
     is missing or too short.
     """
     coords_json = row.get('coords_json')
@@ -100,23 +118,34 @@ def get_route_segment_points(row):
         try:
             coords = json.loads(coords_json)
             if len(coords) >= 2:
-                n = len(coords)
-                # Sample at 0%, 25%, 50%, 75%, 100% of the coordinate array
-                indices = [round(i * (n - 1) / (SEGMENT_COUNT - 1)) for i in range(SEGMENT_COUNT)]
-                points = []
-                for idx in indices:
-                    lat, lon = coords[idx]
-                    points.append((float(lat), float(lon)))
-                return points
+                coords = [(float(c[0]), float(c[1])) for c in coords]
+                # Walk the route, accumulating distance, cutting at segment_km
+                segments = []
+                seg_start_idx = 0
+                accumulated = 0.0
+                for i in range(1, len(coords)):
+                    d = haversine_km(*coords[i - 1], *coords[i])
+                    accumulated += d
+                    if accumulated >= segment_km:
+                        # Midpoint of this segment for weather sampling
+                        mid_idx = (seg_start_idx + i) // 2
+                        segments.append(coords[mid_idx])
+                        seg_start_idx = i
+                        accumulated = 0.0
+                # Last partial segment (if any distance remains)
+                if seg_start_idx < len(coords) - 1:
+                    mid_idx = (seg_start_idx + len(coords) - 1) // 2
+                    segments.append(coords[mid_idx])
+                if segments:
+                    return segments
         except (json.JSONDecodeError, IndexError, TypeError, ValueError):
             pass
 
-    # Fallback: use start point for all segments
+    # Fallback: use start point as a single segment
     start_lat = row.get('start_lat')
     start_lng = row.get('start_lng')
     if start_lat is not None and start_lng is not None:
-        pt = (float(start_lat), float(start_lng))
-        return [pt] * SEGMENT_COUNT
+        return [(float(start_lat), float(start_lng))]
 
     return None
 
@@ -136,7 +165,7 @@ def fetch_open_meteo(lat, lon):
         'longitude': lon,
         'hourly': HOURLY_FIELDS,
         'forecast_days': 7,
-        'timezone': 'auto',
+        'timezone': 'UTC',
     }
     response = requests.get(OPEN_METEO_BASE, params=params, timeout=TIMEOUT_S)
     response.raise_for_status()
@@ -154,12 +183,13 @@ def build_rows(segments, lat, lon, forecast_data, ingested_at):
     precip = hourly.get('precipitation', [])
     precip_prob = hourly.get('precipitation_probability', [])
     wind = hourly.get('wind_speed_10m', [])
+    wind_dir = hourly.get('wind_direction_10m', [])
     gusts = hourly.get('wind_gusts_10m', [])
     codes = hourly.get('weather_code', [])
 
     rows = []
     for i, time_str in enumerate(times):
-        # Open-Meteo returns local time; convert to UTC timestamp
+        # Open-Meteo returns UTC time (timezone='UTC'); label as UTC timestamp
         forecast_time = datetime.fromisoformat(time_str).replace(
             tzinfo=timezone.utc
         )
@@ -175,6 +205,7 @@ def build_rows(segments, lat, lon, forecast_data, ingested_at):
                 'precip_mm': precip[i] if i < len(precip) else None,
                 'precip_prob': precip_prob[i] if i < len(precip_prob) else None,
                 'wind_kmh': wind[i] if i < len(wind) else None,
+                'wind_direction': wind_dir[i] if i < len(wind_dir) else None,
                 'gust_kmh': gusts[i] if i < len(gusts) else None,
                 'weather_code': codes[i] if i < len(codes) else None,
             })
@@ -217,12 +248,12 @@ def main():
         print(f'Limiting to {args.max_routes} routes.')
 
     # Group (route, segment) pairs by location cell for batching.
-    # Each route contributes SEGMENT_COUNT points, each in its own cell.
+    # Each route contributes one point per ~SEGMENT_KM km, each in its own cell.
     cell_segments = defaultdict(list)
     cell_coords = {}
 
     for _, row in routes_df.iterrows():
-        points = get_route_segment_points(row)
+        points = get_route_segment_points(row, segment_km=SEGMENT_KM)
         if not points:
             continue
         route_id = row['route_key']

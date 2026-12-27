@@ -24,7 +24,10 @@ class RouteDetailScreen extends StatefulWidget {
 }
 
 class _RouteDetailScreenState extends State<RouteDetailScreen> {
-  static const String _baseUrl = 'https://weather-api-759946514926.europe-west2.run.app';
+  static const _apiEnv = String.fromEnvironment('API_ENV', defaultValue: 'prod');
+  static const String _baseUrl = _apiEnv == 'qa'
+      ? 'https://weather-api-qa-759946514926.europe-west2.run.app'
+      : 'https://weather-api-759946514926.europe-west2.run.app';
 
   double _speedMultiplier = 1.0;
   DateTime _startTime = DateTime.now();
@@ -273,20 +276,6 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                         'Start: ${_startTime.day}/${_startTime.month} ${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}',
                       ),
                     ),
-                    if (route.externalUrl != null) ...[
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: _openExternal,
-                          icon: Icon(Icons.open_in_new, size: 18, color: _sourceColor),
-                          label: Text('View on $_sourceLabel', style: TextStyle(color: _sourceColor)),
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: _sourceColor),
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -415,6 +404,20 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
+              if (route.externalUrl != null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _openExternal,
+                    icon: Icon(Icons.open_in_new, size: 18, color: _sourceColor),
+                    label: Text('View on $_sourceLabel', style: TextStyle(color: _sourceColor)),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: _sourceColor),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               Card(
                 clipBehavior: Clip.antiAlias,
                 child: AspectRatio(
@@ -523,7 +526,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
 
     return LineChart(
       LineChartData(
-        minY: minElev - padding,
+        // Clamp minY to 0 — elevation below sea level is not meaningful for cycling
+        minY: (minElev - padding).clamp(0.0, double.infinity),
         maxY: maxElev + padding,
         gridData: const FlGridData(show: false),
         titlesData: FlTitlesData(
@@ -580,8 +584,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   }
 
   Widget _segmentRow(SegmentScore seg) {
-    final hour = seg.arrivalTime.hour.toString().padLeft(2, '0');
-    final min = seg.arrivalTime.minute.toString().padLeft(2, '0');
+    // API returns UTC times; convert to device local time for display
+    final localArrival = seg.arrivalTime.toLocal();
+    final hour = localArrival.hour.toString().padLeft(2, '0');
+    final min = localArrival.minute.toString().padLeft(2, '0');
     return Card(
       margin: const EdgeInsets.only(bottom: 4),
       child: Padding(
@@ -620,6 +626,9 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                     const SizedBox(width: 8),
                   ],
                   if (seg.windKmh != null && seg.windKmh! > 0) ...[
+                    // Wind direction arrow (issue #70) — color conveys head/tail/crosswind
+                    if (seg.travelBearing != null && seg.windDirection != null)
+                      _windArrow(seg),
                     Icon(Icons.air, size: 16, color: seg.windKmh! > 25 ? Colors.orange : Colors.grey[600]),
                     const SizedBox(width: 2),
                     Text('${seg.windKmh!.round()} km/h', style: const TextStyle(fontSize: 12)),
@@ -633,6 +642,45 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         ),
       ),
     );
+  }
+
+  /// Wind direction arrow rotated relative to travel direction.
+  /// Arrow points where wind PUSHES the rider (not where it comes from).
+  /// Headwind = arrow points backward (against travel), tailwind = forward.
+  /// Size and opacity scale with wind speed (light wind = smaller/lighter).
+  Widget _windArrow(SegmentScore seg) {
+    final windKmh = seg.windKmh ?? 0;
+    // Size scales with wind speed: 12px at 0km/h, 24px at 40+km/h
+    final size = (12 + (windKmh / 40 * 12)).clamp(12.0, 24.0);
+    // Opacity scales with wind speed: 0.3 at 0km/h, 1.0 at 20+km/h
+    final opacity = (0.3 + (windKmh / 20 * 0.7)).clamp(0.3, 1.0);
+
+    // Rotation: direction wind pushes rider, relative to travel direction.
+    // windDirection = where wind comes FROM. Add 180° to get where it pushes TO.
+    // 0° = pushes forward (tailwind), 180° = pushes backward (headwind),
+    // 90° = pushes right, 270° = pushes left.
+    final relativeBearing = ((seg.windDirection! - seg.travelBearing! + 180) % 360 + 360) % 360;
+
+    return Tooltip(
+      message: '${seg.relativeWind ?? ""} (${seg.relativeWindAngle?.toStringAsFixed(0) ?? ""}°)',
+      child: Transform.rotate(
+        angle: relativeBearing * 3.14159 / 180,
+        child: Icon(
+          Icons.navigation,
+          size: size,
+          color: _relativeWindColor(seg.relativeWind ?? '').withValues(alpha: opacity),
+        ),
+      ),
+    );
+  }
+
+  Color _relativeWindColor(String relativeWind) {
+    switch (relativeWind) {
+      case 'headwind': return Colors.red;
+      case 'tailwind': return Colors.green;
+      case 'crosswind': return Colors.orange;
+      default: return Colors.grey;
+    }
   }
 
   // Open-Meteo weather code to icon mapping

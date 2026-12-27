@@ -2,6 +2,17 @@
 
 import 'dart:math' as math;
 
+/// Clean up API labels: replace underscores with spaces, capitalize words.
+/// e.g. "Mtb_easy" → "Mtb Easy", "road_race" → "Road Race"
+String _cleanLabel(String raw) {
+  if (raw.isEmpty) return raw;
+  return raw
+      .replaceAll('_', ' ')
+      .split(' ')
+      .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+      .join(' ');
+}
+
 class WeatherWindow {
   final String routeId;
   final String? routeName;
@@ -86,15 +97,15 @@ class RouteSummary {
 
   factory RouteSummary.fromJson(Map<String, dynamic> json) => RouteSummary(
         routeId: json['route_id'] as String,
-        routeName: json['route_name'] as String,
+        routeName: json['route_name'] as String? ?? 'Unknown route',
         source: json['source'] as String,
         externalUrl: json['external_url'] as String?,
-        distanceKm: (json['distance_km'] as num).toDouble(),
+        distanceKm: (json['distance_km'] as num?)?.toDouble() ?? 0.0,
         elevationGain: (json['elevation_gain'] as num?)?.toDouble(),
         startLat: (json['start_lat'] as num?)?.toDouble(),
         startLng: (json['start_lng'] as num?)?.toDouble(),
-        typeLabel: json['type_label'] as String,
-        surfaceClass: json['surface_class'] as String,
+        typeLabel: _cleanLabel(json['type_label'] as String? ?? ''),
+        surfaceClass: _cleanLabel(json['surface_class'] as String? ?? ''),
         predictedSpeedKmh: (json['predicted_speed_kmh'] as num?)?.toDouble(),
         speedConfidence: json['speed_confidence'] as String?,
         bestWindow: json['best_window'] != null
@@ -157,6 +168,10 @@ class SegmentScore {
   final int? precipProb;
   final double? precipMm;
   final double? windKmh;
+  final double? windDirection;
+  final double? travelBearing;
+  final double? relativeWindAngle;
+  final String? relativeWind;
   final double? gustKmh;
   final int? weatherCode;
 
@@ -169,6 +184,10 @@ class SegmentScore {
     this.precipProb,
     this.precipMm,
     this.windKmh,
+    this.windDirection,
+    this.travelBearing,
+    this.relativeWindAngle,
+    this.relativeWind,
     this.gustKmh,
     this.weatherCode,
   });
@@ -182,6 +201,10 @@ class SegmentScore {
         precipProb: json['precip_prob'] as int?,
         precipMm: (json['precip_mm'] as num?)?.toDouble(),
         windKmh: (json['wind_kmh'] as num?)?.toDouble(),
+        windDirection: (json['wind_direction'] as num?)?.toDouble(),
+        travelBearing: (json['travel_bearing'] as num?)?.toDouble(),
+        relativeWindAngle: (json['relative_wind_angle'] as num?)?.toDouble(),
+        relativeWind: json['relative_wind'] as String?,
         gustKmh: (json['gust_kmh'] as num?)?.toDouble(),
         weatherCode: json['weather_code'] as int?,
       );

@@ -103,8 +103,9 @@ class _HomeScreenState extends State<HomeScreen> {
               break;
           }
         }
-        // Surface
-        if (filters.surface != null && route.surfaceClass != filters.surface) {
+        // Surface (case-insensitive: display labels are capitalized)
+        if (filters.surface != null &&
+            route.surfaceClass.toLowerCase() != filters.surface!.toLowerCase()) {
           return false;
         }
         // Max elevation

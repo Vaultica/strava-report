@@ -38,7 +38,11 @@ class _MainScreenState extends State<MainScreen> {
   int _index = 0;
   String _apiKey = '';
   FilterState _filters = const FilterState();
-  final String _baseUrl = 'https://weather-api-759946514926.europe-west2.run.app';
+  // Build-time flag: --dart-define=API_ENV=qa switches to QA dataset API
+  static const _apiEnv = String.fromEnvironment('API_ENV', defaultValue: 'prod');
+  final String _baseUrl = _apiEnv == 'qa'
+      ? 'https://weather-api-qa-759946514926.europe-west2.run.app'
+      : 'https://weather-api-759946514926.europe-west2.run.app';
 
   // Build-time flag: flutter run --dart-define=USE_MOCK=true
   bool get _useMock => bool.fromEnvironment('USE_MOCK');

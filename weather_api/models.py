@@ -22,10 +22,10 @@ class WeatherWindow(BaseModel):
 
 class RouteSummary(BaseModel):
     route_id: str
-    route_name: str
+    route_name: Optional[str] = None
     source: str
     external_url: Optional[str] = None
-    distance_km: float
+    distance_km: Optional[float] = None
     elevation_gain: Optional[float] = None
     start_lat: Optional[float] = None
     start_lng: Optional[float] = None
@@ -55,6 +55,10 @@ class SegmentScore(BaseModel):
     precip_prob: Optional[int] = None
     precip_mm: Optional[float] = None
     wind_kmh: Optional[float] = None
+    wind_direction: Optional[float] = None
+    travel_bearing: Optional[float] = None
+    relative_wind_angle: Optional[float] = None
+    relative_wind: Optional[str] = None
     gust_kmh: Optional[float] = None
     weather_code: Optional[int] = None
 
