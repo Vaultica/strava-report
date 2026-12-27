@@ -26,11 +26,11 @@ def query(sql: str) -> list[dict]:
 
 
 def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> list[dict]:
-    """Best window per route per day, sorted by score.
+    """Top 3 windows per route per day, sorted by score.
 
-    Returns all slots (no hour constraint) — the client filters by time
-    (now, +2h, +6h, tomorrow). The 6-12h constraint applies only to
-    get_routes() best_window suggestions.
+    Returns multiple slots per route per day so the client can filter
+    by time (now, +2h, +6h, tomorrow). The 6-12h constraint applies
+    only to get_routes() best_window suggestions.
     """
     hour_filter = f"AND EXTRACT(HOUR FROM w.slot_start) = {start_hour}" if start_hour is not None else ""
     sql = f"""
@@ -56,7 +56,7 @@ def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> 
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY w.route_id, DATE(w.slot_start)
       ORDER BY w.score DESC
-    ) = 1
+    ) <= 3
     ORDER BY day, score DESC
     """
     return query(sql)
