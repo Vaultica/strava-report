@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from auth import verify_api_key
 from db import get_windows, get_route_windows, get_routes, get_alerts, get_ride_score, get_route_detail
-from models import WeatherWindow, RouteSummary, Alert, RideScore, RouteDetail
+from summary import get_conditions_summary
+from models import WeatherWindow, RouteSummary, Alert, RideScore, RouteDetail, ConditionsSummary
 
 app = FastAPI(title='Weather Window Watch API', version='1.0.0')
 
@@ -74,6 +75,20 @@ def ride_score(
     _: str = Depends(verify_api_key),
 ):
     return get_ride_score(
+        route_id=route_id,
+        start_time=start_time,
+        speed_multiplier=speed_multiplier,
+    )
+
+
+@app.get('/routes/{route_id}/conditions_summary', response_model=ConditionsSummary)
+def conditions_summary(
+    route_id: str,
+    start_time: datetime = Query(...),
+    speed_multiplier: float = Query(1.0, ge=0.5, le=2.0),
+    _: str = Depends(verify_api_key),
+):
+    return get_conditions_summary(
         route_id=route_id,
         start_time=start_time,
         speed_multiplier=speed_multiplier,

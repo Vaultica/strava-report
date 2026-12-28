@@ -216,7 +216,7 @@ gcloud run deploy weather-api \
   --region=europe-west2 \
   --allow-unauthenticated \
   --set-env-vars="ROUTES_DATASET=strava" \
-  --set-secrets="WEATHER_API_KEY=weather-api-key:latest"
+  --set-secrets="WEATHER_API_KEY=weather-api-key:latest,MISTRAL_API_KEY=mistral-api-key:latest"
 
 # Update env vars
 gcloud run services update weather-api \
