@@ -2,6 +2,8 @@
 // Includes time-aware ride score with start time picker (item 5 of #50).
 // Includes route map + elevation profile (#52).
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,6 +36,9 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   RideScore? _rideScore;
   bool _loadingScore = false;
   String? _scoreError;
+
+  String? _conditionsSummary;
+  Timer? _summaryDebounce;
 
   RouteDetail? _routeDetail;
   bool _loadingDetail = false;
@@ -81,6 +86,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
 
   @override
   void dispose() {
+    _summaryDebounce?.cancel();
     _mapController.dispose();
     super.dispose();
   }
@@ -91,7 +97,28 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     if (apiKey.isEmpty || !mounted) return;
     setState(() => _api = ApiClient(baseUrl: _baseUrl, apiKey: apiKey));
     _fetchRideScore();
+    _fetchConditionsSummary();
     _fetchRouteDetail();
+  }
+
+  // Debounced so dragging the speed slider doesn't spray LLM calls.
+  // Keeps the previous summary visible until the new one arrives;
+  // failures leave the old text in place.
+  void _fetchConditionsSummary() {
+    _summaryDebounce?.cancel();
+    _summaryDebounce = Timer(const Duration(milliseconds: 500), () async {
+      if (_api == null || widget.route == null) return;
+      try {
+        final summary = await _api!.getConditionsSummary(
+          widget.route!.routeId,
+          startTime: _startTime,
+          speedMultiplier: _speedMultiplier,
+        );
+        if (mounted && summary != null) {
+          setState(() => _conditionsSummary = summary);
+        }
+      } catch (_) {}
+    });
   }
 
   Future<void> _fetchRideScore() async {
@@ -176,6 +203,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
       _speedMultiplier = (_speedMultiplier + delta).clamp(_minMultiplier, _maxMultiplier);
     });
     _fetchRideScore();
+    _fetchConditionsSummary();
   }
 
   Future<void> _pickStartTime() async {
@@ -196,6 +224,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
       _startTime = DateTime(picked.year, picked.month, picked.day, time.hour, time.minute);
     });
     _fetchRideScore();
+    _fetchConditionsSummary();
   }
 
   @override
@@ -329,7 +358,19 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
+              if (_conditionsSummary != null) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    _conditionsSummary!,
+                    style: TextStyle(
+                      color: Colors.grey[700],
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               // Segment breakdown
               const Text(
                 'Segment conditions',

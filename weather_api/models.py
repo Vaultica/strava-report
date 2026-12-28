@@ -74,6 +74,10 @@ class RideScore(BaseModel):
     segments: list[SegmentScore]
 
 
+class ConditionsSummary(BaseModel):
+    summary: Optional[str] = None
+
+
 class RoutePoint(BaseModel):
     lat: float
     lon: float
