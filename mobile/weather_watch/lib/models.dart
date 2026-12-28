@@ -294,7 +294,7 @@ class RouteDetail {
 /// Filter criteria for routes/windows. Persisted via SharedPreferences.
 class FilterState {
   final String? distanceRange; // null=any, '<50', '50-100', '100-150', '>150'
-  final String timeFilter; // 'now', '+2h', '+6h', 'tomorrow', 'date'
+  final String timeFilter; // 'now', '+2h', '+6h', 'tomorrow', 'date', 'all' (mock only)
   final bool nearMeOnly;
   final String? surface; // null=any, 'paved', 'gravel', 'mixed'
   final double? maxElevation; // null=any
