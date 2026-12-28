@@ -3,6 +3,7 @@
 
 import 'package:material_ui/material_ui.dart';
 import '../models.dart';
+import 'route_mini_map.dart';
 
 class WeatherHeroDisplay extends StatelessWidget {
   final WeatherWindow window;
@@ -85,6 +86,7 @@ class WeatherHeroDisplay extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Left: info column
             Expanded(
@@ -92,28 +94,45 @@ class WeatherHeroDisplay extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Condition label
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  // Temperature — large, like iPhone weather
-                  if (temp != null)
-                    Text(
-                      '${temp.round()}°',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 48,
-                        fontWeight: FontWeight.w200,
-                        height: 1,
+                  // Top row: temp left, condition icon + label centred in the blank space
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Temperature — large, like iPhone weather
+                      if (temp != null)
+                        Text(
+                          '${temp.round()}°',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 48,
+                            fontWeight: FontWeight.w200,
+                            height: 1,
+                          ),
+                        ),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              icon,
+                              size: 64,
+                              color: Colors.white.withValues(alpha: 0.9),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              label,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
+                  ),
                   const SizedBox(height: 8),
                   // Route name
                   Text(
@@ -154,11 +173,18 @@ class WeatherHeroDisplay extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 16),
-            // Right: large condition icon + score
+            // Right: route mini-map + score
             Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 72, color: Colors.white.withValues(alpha: 0.9)),
-                const SizedBox(height: 8),
+                if (route?.geometry != null) ...[
+                  RouteMiniMap(
+                    geometry: route!.geometry,
+                    color: Colors.white,
+                    size: 96,
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 _ScorePill(score: window.score),
               ],
             ),
@@ -219,18 +245,21 @@ class _ScorePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      width: 52,
+      height: 52,
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.2),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.5), width: 1),
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white.withValues(alpha: 0.5), width: 1.5),
       ),
-      child: Text(
-        score.toStringAsFixed(1),
-        style: const TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.bold,
-          fontSize: 14,
+      child: Center(
+        child: Text(
+          score.toStringAsFixed(1),
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+            fontSize: 16,
+          ),
         ),
       ),
     );

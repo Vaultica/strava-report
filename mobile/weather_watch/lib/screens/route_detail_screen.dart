@@ -341,7 +341,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Ride score',
+                              'RideCast score',
                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 4),

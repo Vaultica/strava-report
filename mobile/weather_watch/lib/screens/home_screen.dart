@@ -214,7 +214,7 @@ class _HomeScreenState extends State<HomeScreen> {
           // Hero carousel — top 3 routes
           if (top3.isNotEmpty)
             SizedBox(
-              height: 200,
+              height: 230,
               child: PageView.builder(
                 itemCount: top3.length,
                 onPageChanged: (index) => setState(() => _currentPage = index),

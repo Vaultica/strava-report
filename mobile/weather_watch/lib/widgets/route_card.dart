@@ -63,6 +63,7 @@ class RouteCard extends StatelessWidget {
                               fontWeight: FontWeight.bold,
                               fontSize: 15,
                             ),
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -102,7 +103,10 @@ class RouteCard extends StatelessWidget {
               ),
               if (window != null) ...[
                 const SizedBox(width: 8),
-                ScoreBadge(score: window!.score, size: 56),
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: ScoreBadge(score: window!.score, size: 56),
+                ),
               ] else ...[
                 const Icon(Icons.chevron_right, color: Colors.grey),
               ],
