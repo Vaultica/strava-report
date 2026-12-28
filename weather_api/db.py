@@ -54,6 +54,10 @@ def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> 
       AND w.score >= {min_score}
       AND r.name IS NOT NULL
       AND r.distance_km IS NOT NULL
+      -- App hides pre-9am slots (home_screen.dart _defaultStartHour, UTC hours).
+      -- Apply here BEFORE the top-3 QUALIFY so routes whose best slots are all
+      -- pre-9am keep their post-9am options instead of vanishing for the day.
+      AND EXTRACT(HOUR FROM w.slot_start) >= 9
       {hour_filter}
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY w.route_id, DATE(w.slot_start)
