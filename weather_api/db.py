@@ -92,11 +92,27 @@ def get_route_windows(route_id: str, day: str = None) -> list[dict]:
     return query(sql)
 
 
+def _sample_geometry(coords_json: str, max_points: int = 24) -> list[list[float]]:
+    """Sample coords_json ([lat, lon] pairs) down to ~max_points for list-card mini maps (#79)."""
+    if not coords_json:
+        return []
+    coords = json.loads(coords_json)
+    n = len(coords)
+    if n == 0:
+        return []
+    step = max(1, n // max_points)
+    return [
+        [round(coords[i][0], 5), round(coords[i][1], 5)]
+        for i in range(0, n, step)
+    ][:max_points]
+
+
 def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = None, radius_km: float = None) -> list[dict]:
     """All routes with their best upcoming window and predicted speed.
 
     If lat/lon/radius_km are provided, filters to routes within radius_km
     of the given point using ST_DWITHIN on route_geog.
+    Includes a simplified geometry polyline (~24 points) for list-card mini maps (#79).
     """
     geo_filter = ""
     if lat is not None and lon is not None and radius_km is not None:
@@ -135,6 +151,7 @@ def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = No
         r.start_lng,
         r.type_label,
         r.surface_class,
+        r.coords_json,
         round(ps.predicted_speed_kmh * {speed_multiplier}, 1) as predicted_speed_kmh,
         ps.speed_confidence,
         IF(w.route_id IS NULL, NULL,
@@ -163,7 +180,10 @@ def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = No
       AND r.distance_km IS NOT NULL
     ORDER BY w.score DESC NULLS LAST
     """
-    return query(sql)
+    rows = query(sql)
+    for row in rows:
+        row['geometry'] = _sample_geometry(row.pop('coords_json', None))
+    return rows
 
 
 def get_alerts() -> list[dict]:
