@@ -93,7 +93,9 @@ class _MainScreenState extends State<MainScreen> {
     final prefs = await SharedPreferences.getInstance();
     _apiKey = prefs.getString('api_key') ?? '';
     final filtersJson = prefs.getString('filters');
-    if (filtersJson != null) {
+    if (_useMock) {
+      _filters = const FilterState(timeFilter: 'all');
+    } else if (filtersJson != null) {
       _filters = FilterState.fromJson(jsonDecode(filtersJson));
     }
     // Prompt for API key on first launch if not in mock mode
@@ -108,6 +110,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Future<void> _saveFilters() async {
+    if (_useMock) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('filters', jsonEncode(_filters.toJson()));
   }
@@ -159,6 +162,7 @@ class _MainScreenState extends State<MainScreen> {
         _windows = mockWindows;
         _routes = mockRoutes;
         _alerts = mockAlerts;
+        _lastUpdated = null;
         _loading = false;
       });
       return;
@@ -339,6 +343,17 @@ class _MainScreenState extends State<MainScreen> {
       ),
       body: Column(
         children: [
+          if (_useMock)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: Colors.orange[50],
+              child: const Text(
+                'MOCK DATA — NOT LIVE FORECASTS',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+              ),
+            ),
           if (_geoPlaceName != null)
             Container(
               width: double.infinity,

@@ -1,7 +1,10 @@
 // Standardised route card — used on both This Week and Routes screens.
+// Redesigned (#79): static mini-map left, compact single-line stats,
+// flags inline with time, larger score badge.
 
 import 'package:material_ui/material_ui.dart';
 import '../models.dart';
+import 'route_mini_map.dart';
 import 'score_badge.dart';
 import 'source_icon.dart';
 
@@ -19,6 +22,13 @@ class RouteCard extends StatelessWidget {
     this.onTap,
   });
 
+  Color get _sourceColor => switch (route.source) {
+        'strava' => const Color(0xFFFC4C02),
+        'komoot' => const Color(0xFF5B9BD5),
+        'rwgps' => const Color(0xFF2E7D32),
+        _ => Colors.grey,
+      };
+
   @override
   Widget build(BuildContext context) {
     return Card(
@@ -27,27 +37,42 @@ class RouteCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(10),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              SourceIcon(source: route.source),
+              RouteMiniMap(
+                geometry: route.geometry,
+                color: _sourceColor,
+                size: 72,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      route.routeName,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
+                    Row(
+                      children: [
+                        SourceIcon(source: route.source, radius: 10),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            route.routeName,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 4),
                     Wrap(
                       spacing: 8,
-                      runSpacing: 4,
+                      runSpacing: 2,
                       children: [
                         _iconLabel(Icons.route, '${route.distanceKm.toStringAsFixed(0)}km'),
                         if (route.elevationGain != null)
@@ -62,26 +87,15 @@ class RouteCard extends StatelessWidget {
                       Row(
                         children: [
                           Icon(Icons.schedule, size: 14, color: Colors.grey[600]),
-                          const SizedBox(width: 2),
-                          Text(
-                            'Best: ${_shortTime(window!) }',
-                            style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              [_shortTime(window!), ...window!.flags].join(' · '),
+                              style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ],
-                      ),
-                    ],
-                    if (window != null && window!.flags.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 4,
-                        children: window!.flags
-                            .map((f) => Chip(
-                                  label: Text(f, style: const TextStyle(fontSize: 11)),
-                                  visualDensity: VisualDensity.compact,
-                                  materialTapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ))
-                            .toList(),
                       ),
                     ],
                   ],
@@ -89,7 +103,10 @@ class RouteCard extends StatelessWidget {
               ),
               if (window != null) ...[
                 const SizedBox(width: 8),
-                ScoreBadge(score: window!.score, size: 40),
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: ScoreBadge(score: window!.score, size: 56),
+                ),
               ] else ...[
                 const Icon(Icons.chevron_right, color: Colors.grey),
               ],

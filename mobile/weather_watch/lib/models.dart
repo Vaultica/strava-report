@@ -78,6 +78,7 @@ class RouteSummary {
   final double? predictedSpeedKmh;
   final String? speedConfidence;
   final WeatherWindow? bestWindow;
+  final List<List<double>>? geometry;
 
   RouteSummary({
     required this.routeId,
@@ -93,6 +94,7 @@ class RouteSummary {
     this.predictedSpeedKmh,
     this.speedConfidence,
     this.bestWindow,
+    this.geometry,
   });
 
   factory RouteSummary.fromJson(Map<String, dynamic> json) => RouteSummary(
@@ -111,6 +113,9 @@ class RouteSummary {
         bestWindow: json['best_window'] != null
             ? WeatherWindow.fromJson(json['best_window'] as Map<String, dynamic>)
             : null,
+        geometry: (json['geometry'] as List<dynamic>?)
+            ?.map((p) => (p as List<dynamic>).map((c) => (c as num).toDouble()).toList())
+            .toList(),
       );
 
   /// Haversine distance in km from a given lat/lng to this route's start.
@@ -289,7 +294,7 @@ class RouteDetail {
 /// Filter criteria for routes/windows. Persisted via SharedPreferences.
 class FilterState {
   final String? distanceRange; // null=any, '<50', '50-100', '100-150', '>150'
-  final String timeFilter; // 'now', '+2h', '+6h', 'tomorrow', 'date'
+  final String timeFilter; // 'now', '+2h', '+6h', 'tomorrow', 'date', 'all' (mock only)
   final bool nearMeOnly;
   final String? surface; // null=any, 'paved', 'gravel', 'mixed'
   final double? maxElevation; // null=any

@@ -34,6 +34,8 @@ class RouteSummary(BaseModel):
     predicted_speed_kmh: Optional[float] = None
     speed_confidence: Optional[str] = None
     best_window: Optional[WeatherWindow] = None
+    # Simplified route polyline as [[lat, lon], ...] for list-card mini maps (#79).
+    geometry: Optional[list[list[float]]] = None
 
 
 class Alert(BaseModel):
