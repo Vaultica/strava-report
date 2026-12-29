@@ -65,7 +65,7 @@ def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> 
       {hour_filter}
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY w.route_id, DATE(w.slot_start)
-      ORDER BY w.score DESC
+      ORDER BY w.score DESC, w.slot_start
     ) <= 3
       -- Always keep slots overlapping [now, now+6h] so the app's time chips
       -- (now/+2h/+6h) never lose the current slot to top-3 truncation (#90).
