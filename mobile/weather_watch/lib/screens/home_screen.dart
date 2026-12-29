@@ -7,6 +7,15 @@ import '../widgets/route_card.dart';
 import '../widgets/weather_hero_display.dart';
 import 'route_detail_screen.dart';
 
+// Before the 9am default start, anchor time chips to 09:00 UTC (slot hours
+// are UTC) so 'now' shows the first rideable slot instead of nothing (#90).
+DateTime anchorToStartHour(DateTime now, int startHour) {
+  final utc = now.toUtc();
+  return utc.hour < startHour
+      ? DateTime.utc(utc.year, utc.month, utc.day, startHour)
+      : now;
+}
+
 class HomeScreen extends StatefulWidget {
   final List<WeatherWindow> windows;
   final List<RouteSummary> routes;
@@ -53,6 +62,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<WeatherWindow> _filterWindows() {
     final now = DateTime.now();
+    final chipNow = anchorToStartHour(now, _defaultStartHour);
     final pos = widget.userPosition;
     final filters = widget.filters;
     final matching = widget.windows.where((w) {
@@ -64,16 +74,16 @@ class _HomeScreenState extends State<HomeScreen> {
       switch (filters.timeFilter) {
         case 'now':
           // Active now or starting within the next hour
-          final nextHour = now.add(const Duration(hours: 1));
-          timeMatch = w.slotStart.isBefore(nextHour) && w.slotEnd.isAfter(now);
+          final nextHour = chipNow.add(const Duration(hours: 1));
+          timeMatch = w.slotStart.isBefore(nextHour) && w.slotEnd.isAfter(chipNow);
           break;
         case '+2h':
-          final target = now.add(const Duration(hours: 2));
-          timeMatch = w.slotStart.isBefore(target) && w.slotEnd.isAfter(now);
+          final target = chipNow.add(const Duration(hours: 2));
+          timeMatch = w.slotStart.isBefore(target) && w.slotEnd.isAfter(chipNow);
           break;
         case '+6h':
-          final target = now.add(const Duration(hours: 6));
-          timeMatch = w.slotStart.isBefore(target) && w.slotEnd.isAfter(now);
+          final target = chipNow.add(const Duration(hours: 6));
+          timeMatch = w.slotStart.isBefore(target) && w.slotEnd.isAfter(chipNow);
           break;
         case 'tomorrow':
           final tomorrow = DateTime(now.year, now.month, now.day + 1);
