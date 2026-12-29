@@ -49,24 +49,19 @@ void main() {
     expect(heroConditionFor(_w(code: 99)), HeroCondition.thunderstorm);
   });
 
-  test('wind overrides non-precipitation conditions only', () {
-    expect(heroConditionFor(_w(code: 0, gust: 45)), HeroCondition.windy);
-    expect(heroConditionFor(_w(code: 0, wind: 35)), HeroCondition.windy);
-    expect(heroConditionFor(_w(code: 2, flags: ['Gusty'])), HeroCondition.windy);
-    expect(heroConditionFor(_w(code: 3, gust: 50)), HeroCondition.windy);
-    // Precipitation beats wind (old priority preserved)
+  test('no wind override: gusty windows keep their sky condition', () {
+    expect(heroConditionFor(_w(code: 0, gust: 45)), HeroCondition.clear);
+    expect(heroConditionFor(_w(code: 0, wind: 35)), HeroCondition.clear);
+    expect(heroConditionFor(_w(code: 2, flags: ['Gusty'])), HeroCondition.partly);
+    expect(heroConditionFor(_w(code: 3, gust: 50)), HeroCondition.overcast);
     expect(heroConditionFor(_w(code: 61, gust: 45)), HeroCondition.rain);
-    expect(heroConditionFor(_w(code: 95, gust: 45)), HeroCondition.thunderstorm);
-    expect(heroConditionFor(_w(code: 71, gust: 45)), HeroCondition.snow);
-    // Below thresholds: no override
-    expect(heroConditionFor(_w(code: 0, wind: 20, gust: 25)), HeroCondition.clear);
   });
 
   test('null weather code falls back to legacy flag classifier', () {
     expect(heroConditionFor(_w(flags: ['Wet trail risk'])), HeroCondition.rain);
     expect(heroConditionFor(_w(precipProb: 60)), HeroCondition.rain);
-    expect(heroConditionFor(_w(flags: ['Gusty'])), HeroCondition.windy);
-    expect(heroConditionFor(_w(gust: 45)), HeroCondition.windy);
+    expect(heroConditionFor(_w(flags: ['Gusty'])), HeroCondition.clear);
+    expect(heroConditionFor(_w(gust: 45)), HeroCondition.clear);
     expect(heroConditionFor(_w(flags: ['Cold'])), HeroCondition.clear);
     expect(heroConditionFor(_w()), HeroCondition.clear);
   });
