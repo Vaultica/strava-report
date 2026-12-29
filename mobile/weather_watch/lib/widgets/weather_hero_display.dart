@@ -40,16 +40,18 @@ class WeatherHeroDisplay extends StatelessWidget {
             : ([Color(0xFF78909C), Color(0xFFB0BEC5)], Icons.cloud, 'Overcast');
       case HeroCondition.fog:
         return ([Color(0xFF90A4AE), Color(0xFFCFD8DC)], Icons.foggy, 'Fog');
+      // Rain family: neutral grey ramp, light → dark = intensity (#95 feedback).
+      // Thunderstorm is the exception — purple, clearly distinct from greys.
       case HeroCondition.drizzle:
-        return ([Color(0xFF5C7C9C), Color(0xFF8FAECC)], Icons.grain, 'Drizzle');
+        return ([Color(0xFF9E9E9E), Color(0xFFBDBDBD)], Icons.grain, 'Drizzle');
       case HeroCondition.rain:
-        return ([Color(0xFF1565C0), Color(0xFF42A5F5)], Icons.grain, 'Rain');
+        return ([Color(0xFF757575), Color(0xFF9E9E9E)], Icons.grain, 'Rain');
       case HeroCondition.heavyRain:
-        return ([Color(0xFF0D3B66), Color(0xFF1565C0)], Icons.umbrella, 'Heavy rain');
+        return ([Color(0xFF424242), Color(0xFF616161)], Icons.umbrella, 'Heavy rain');
       case HeroCondition.snow:
         return ([Color(0xFF8FAECC), Color(0xFFD6E4F0)], Icons.ac_unit, 'Snow');
       case HeroCondition.thunderstorm:
-        return ([Color(0xFF2C3E50), Color(0xFF4A3B6B)], Icons.thunderstorm, 'Storm');
+        return ([Color(0xFF3D2E5C), Color(0xFF5F4B8B)], Icons.thunderstorm, 'Storm');
     }
   }
 
