@@ -19,66 +19,43 @@ class WeatherHeroDisplay extends StatelessWidget {
     this.pinnedLabel,
   });
 
-  /// Determine condition from flags + precipitation data.
-  _Condition _condition() {
-    final flags = window.flags.map((f) => f.toLowerCase()).toList();
-    final precipProb = window.precipProb ?? 0;
-    final windKmh = window.windKmh ?? 0;
-    final gustKmh = window.gustKmh ?? 0;
-
-    if (flags.any((f) => f.contains('snow') || f.contains('ice'))) {
-      return _Condition.snow;
-    } else if (flags.any((f) => f.contains('rain') || f.contains('wet')) ||
-        precipProb >= 50) {
-      return _Condition.rain;
-    } else if (flags.any((f) => f.contains('gust') || f.contains('wind')) ||
-        gustKmh >= 40 || windKmh >= 30) {
-      return _Condition.wind;
-    } else if (flags.any((f) => f.contains('cloud') || f.contains('overcast'))) {
-      return _Condition.cloudy;
-    } else {
-      return _Condition.sunny;
-    }
-  }
-
-  (List<Color>, IconData, String) _style(_Condition c) {
+  /// Background style for a condition (#95): ~12 weathers with day/night
+  /// variants for clear/partly/overcast (via window.isDay).
+  (List<Color>, IconData, String) _style(HeroCondition c) {
+    final night = window.isDay == 0;
     switch (c) {
-      case _Condition.sunny:
-        return (
-          [Color(0xFF4A90D9), Color(0xFF7BB8E8)],
-          Icons.wb_sunny,
-          'Sunny',
-        );
-      case _Condition.cloudy:
-        return (
-          [Color(0xFF78909C), Color(0xFFB0BEC5)],
-          Icons.cloud,
-          'Cloudy',
-        );
-      case _Condition.rain:
-        return (
-          [Color(0xFF1565C0), Color(0xFF42A5F5)],
-          Icons.grain,
-          'Rain likely',
-        );
-      case _Condition.snow:
-        return (
-          [Color(0xFF546E7A), Color(0xFF90A4AE)],
-          Icons.ac_unit,
-          'Snow / ice',
-        );
-      case _Condition.wind:
-        return (
-          [Color(0xFF00695C), Color(0xFF4DB6AC)],
-          Icons.air,
-          'Windy',
-        );
+      case HeroCondition.clear:
+        return night
+            ? ([Color(0xFF1A2350), Color(0xFF2E3A6E)], Icons.dark_mode, 'Clear night')
+            : ([Color(0xFF4A90D9), Color(0xFF7BB8E8)], Icons.wb_sunny, 'Sunny');
+      case HeroCondition.partly:
+        return night
+            ? ([Color(0xFF2A3560), Color(0xFF4A5A8A)], Icons.cloud, 'Partly cloudy')
+            : ([Color(0xFF6FA8DC), Color(0xFF9BC4E8)], Icons.wb_cloudy, 'Partly cloudy');
+      case HeroCondition.overcast:
+        return night
+            ? ([Color(0xFF37474F), Color(0xFF546E7A)], Icons.cloud, 'Overcast')
+            : ([Color(0xFF78909C), Color(0xFFB0BEC5)], Icons.cloud, 'Overcast');
+      case HeroCondition.fog:
+        return ([Color(0xFF90A4AE), Color(0xFFCFD8DC)], Icons.foggy, 'Fog');
+      case HeroCondition.drizzle:
+        return ([Color(0xFF5C7C9C), Color(0xFF8FAECC)], Icons.grain, 'Drizzle');
+      case HeroCondition.rain:
+        return ([Color(0xFF1565C0), Color(0xFF42A5F5)], Icons.grain, 'Rain');
+      case HeroCondition.heavyRain:
+        return ([Color(0xFF0D3B66), Color(0xFF1565C0)], Icons.umbrella, 'Heavy rain');
+      case HeroCondition.snow:
+        return ([Color(0xFF8FAECC), Color(0xFFD6E4F0)], Icons.ac_unit, 'Snow');
+      case HeroCondition.thunderstorm:
+        return ([Color(0xFF2C3E50), Color(0xFF4A3B6B)], Icons.thunderstorm, 'Storm');
+      case HeroCondition.windy:
+        return ([Color(0xFF00695C), Color(0xFF4DB6AC)], Icons.air, 'Windy');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final condition = _condition();
+    final condition = heroConditionFor(window);
     final (gradient, icon, label) = _style(condition);
     final temp = window.tempC;
 
@@ -248,7 +225,82 @@ class WeatherHeroDisplay extends StatelessWidget {
   }
 }
 
-enum _Condition { sunny, cloudy, rain, snow, wind }
+/// Hero background conditions (#95) — ~12 weathers from sunny to stormy,
+/// with day/night variants for clear/partly/overcast.
+enum HeroCondition {
+  clear,
+  partly,
+  overcast,
+  fog,
+  drizzle,
+  rain,
+  heavyRain,
+  snow,
+  thunderstorm,
+  windy,
+}
+
+/// WMO weather code → base condition (#95).
+HeroCondition _conditionFromCode(int code) {
+  if (code == 0) return HeroCondition.clear;
+  if (code <= 2) return HeroCondition.partly;
+  if (code == 3) return HeroCondition.overcast;
+  if (code == 45 || code == 48) return HeroCondition.fog;
+  if (code >= 51 && code <= 57) return HeroCondition.drizzle;
+  if (code == 65 || code == 67 || code == 82) return HeroCondition.heavyRain;
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 81)) {
+    return HeroCondition.rain;
+  }
+  if ((code >= 71 && code <= 77) || code == 85 || code == 86) {
+    return HeroCondition.snow;
+  }
+  if (code >= 95) return HeroCondition.thunderstorm;
+  return HeroCondition.partly;
+}
+
+/// Legacy flag/threshold classifier — fallback when weather_code is missing
+/// (pre-rollout data). Mirrors the pre-#95 behaviour.
+HeroCondition _fallbackCondition(WeatherWindow window) {
+  final flags = window.flags.map((f) => f.toLowerCase()).toList();
+  final precipProb = window.precipProb ?? 0;
+  final windKmh = window.windKmh ?? 0;
+  final gustKmh = window.gustKmh ?? 0;
+
+  if (flags.any((f) => f.contains('snow') || f.contains('ice'))) {
+    return HeroCondition.snow;
+  } else if (flags.any((f) => f.contains('rain') || f.contains('wet')) ||
+      precipProb >= 50) {
+    return HeroCondition.rain;
+  } else if (flags.any((f) => f.contains('gust') || f.contains('wind')) ||
+      gustKmh >= 40 ||
+      windKmh >= 30) {
+    return HeroCondition.windy;
+  } else if (flags.any((f) => f.contains('cloud') || f.contains('overcast'))) {
+    return HeroCondition.overcast;
+  }
+  return HeroCondition.clear;
+}
+
+/// Map a window to its hero background condition (#95): WMO weather code
+/// first; wind overrides non-precipitation conditions (preserving the old
+/// priority where rain beats wind); legacy classifier as fallback when the
+/// code is missing.
+HeroCondition heroConditionFor(WeatherWindow window) {
+  final code = window.weatherCode;
+  final base =
+      code != null ? _conditionFromCode(code) : _fallbackCondition(window);
+  final gusty = (window.gustKmh ?? 0) >= 40 ||
+      (window.windKmh ?? 0) >= 30 ||
+      window.flags.any((f) => f.toLowerCase().contains('gust'));
+  const windYields = {
+    HeroCondition.clear,
+    HeroCondition.partly,
+    HeroCondition.overcast,
+    HeroCondition.fog,
+  };
+  if (gusty && windYields.contains(base)) return HeroCondition.windy;
+  return base;
+}
 
 class _ScorePill extends StatelessWidget {
   final double score;

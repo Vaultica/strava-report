@@ -25,6 +25,8 @@ class WeatherWindow {
   final double? windKmh;
   final double? gustKmh;
   final double? tempC;
+  final int? weatherCode; // WMO code, slot severity-pick (#95)
+  final int? isDay; // 0 if any hour in slot is dark (#95)
   final List<String> flags;
 
   WeatherWindow({
@@ -39,6 +41,8 @@ class WeatherWindow {
     this.windKmh,
     this.gustKmh,
     this.tempC,
+    this.weatherCode,
+    this.isDay,
     this.flags = const [],
   });
 
@@ -54,6 +58,8 @@ class WeatherWindow {
         windKmh: (json['wind_kmh'] as num?)?.toDouble(),
         gustKmh: (json['gust_kmh'] as num?)?.toDouble(),
         tempC: (json['temp_c'] as num?)?.toDouble(),
+        weatherCode: json['weather_code'] as int?,
+        isDay: json['is_day'] as int?,
         flags: (json['flags'] as List<dynamic>?)?.cast<String>() ?? [],
       );
 
@@ -67,6 +73,29 @@ class WeatherWindow {
     final winds = segs.where((s) => s.windKmh != null).map((s) => s.windKmh!).toList();
     final gusts = segs.where((s) => s.gustKmh != null).map((s) => s.gustKmh!).toList();
     final codes = segs.where((s) => s.weatherCode != null).map((s) => s.weatherCode!).toList();
+    final isDays = segs.where((s) => s.isDay != null).map((s) => s.isDay!).toList();
+
+    // Severity ranking shared with the pipeline's slot aggregation (#95)
+    int severity(int c) {
+      if (c == 0) {
+        return 0;
+      } else if (c <= 3) {
+        return 1;
+      } else if (c == 45 || c == 48) {
+        return 2;
+      } else if (c >= 51 && c <= 57) {
+        return 3;
+      } else if ((c >= 61 && c <= 67) ||
+          (c >= 71 && c <= 77) ||
+          (c >= 80 && c <= 82) ||
+          c == 85 ||
+          c == 86) {
+        return 4;
+      } else if (c >= 95) {
+        return 5;
+      }
+      return 1;
+    }
 
     double maxOf(List<double> l) => l.reduce((a, b) => a > b ? a : b);
     int maxIntOf(List<int> l) => l.reduce((a, b) => a > b ? a : b);
@@ -95,6 +124,10 @@ class WeatherWindow {
       windKmh: winds.isEmpty ? null : maxOf(winds),
       gustKmh: gusts.isEmpty ? null : maxOf(gusts),
       tempC: temps.isEmpty ? null : temps.reduce((a, b) => a + b) / temps.length,
+      weatherCode: codes.isEmpty
+          ? null
+          : codes.reduce((a, b) => severity(a) >= severity(b) ? a : b),
+      isDay: isDays.isEmpty ? null : isDays.reduce((a, b) => a < b ? a : b),
       flags: flags,
     );
   }

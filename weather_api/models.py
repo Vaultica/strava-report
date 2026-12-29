@@ -17,6 +17,8 @@ class WeatherWindow(BaseModel):
     wind_kmh: Optional[float] = None
     gust_kmh: Optional[float] = None
     temp_c: Optional[float] = None
+    weather_code: Optional[int] = None  # WMO code, slot severity-pick (#95)
+    is_day: Optional[int] = None  # 0 if any hour in slot is dark (#95)
     flags: list[str] = []
 
 

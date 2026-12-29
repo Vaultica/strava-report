@@ -75,7 +75,27 @@ slot_agg AS (
     max(wind_kmh) as wind_kmh,
     max(gust_kmh) as gust_kmh,
     avg(temp_c) as temp_c,
-    max(precip_24h) as precip_24h
+    max(precip_24h) as precip_24h,
+    -- Representative weather code for the slot: severity-weighted pick
+    -- (clear < cloudy < fog < drizzle < rain/snow < thunderstorm) (#95)
+    max_by(
+      weather_code,
+      case
+        when weather_code is null then null
+        when weather_code = 0 then 0
+        when weather_code in (1, 2, 3) then 1
+        when weather_code in (45, 48) then 2
+        when weather_code between 51 and 57 then 3
+        when weather_code between 61 and 67 then 4
+        when weather_code between 71 and 77 then 4
+        when weather_code between 80 and 82 then 4
+        when weather_code in (85, 86) then 4
+        when weather_code >= 95 then 5
+        else 1
+      end
+    ) as weather_code,
+    -- Night if any hour in the slot is dark (worst-wins, #95)
+    min(is_day) as is_day
   from slotted
   group by route_id, slot_start, slot_end
 ),
@@ -111,6 +131,8 @@ select
   wind_kmh,
   gust_kmh,
   temp_c,
+  weather_code,
+  is_day,
   -- Flags as ARRAY<STRING> (filter out NULLs)
   array(
     select flag from unnest([

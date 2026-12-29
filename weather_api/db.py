@@ -46,6 +46,8 @@ def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> 
         w.wind_kmh,
         w.gust_kmh,
         w.temp_c,
+        w.weather_code,
+        w.is_day,
         w.flags
     FROM `{PROJECT_ID}.{DATASET}.route_weather_windows` w
     JOIN `{PROJECT_ID}.{DATASET}.routes_features` r
@@ -88,6 +90,8 @@ def get_route_windows(route_id: str, day: str = None) -> list[dict]:
         w.wind_kmh,
         w.gust_kmh,
         w.temp_c,
+        w.weather_code,
+        w.is_day,
         w.flags
     FROM `{PROJECT_ID}.{DATASET}.route_weather_windows` w
     JOIN `{PROJECT_ID}.{DATASET}.routes_features` r
@@ -139,6 +143,8 @@ def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = No
         wind_kmh,
         gust_kmh,
         temp_c,
+        weather_code,
+        is_day,
         flags,
         ROW_NUMBER() OVER (
           PARTITION BY route_id
@@ -175,6 +181,8 @@ def get_routes(speed_multiplier: float = 1.0, lat: float = None, lon: float = No
             w.wind_kmh,
             w.gust_kmh,
             w.temp_c,
+            w.weather_code,
+            w.is_day,
             w.flags
           )
         ) as best_window
