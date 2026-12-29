@@ -16,7 +16,8 @@
 --         - 2.0  * precip_mm              (actual rain)
 --         - 0.10 * max(0, wind_kmh - 15)  (wind above comfort)
 --         - 0.15 * max(0, gust_kmh - 30)  (gusts above comfort)
---         - temp_penalty(temp_c)          (0 inside 8-22C)
+--         - temp_penalty(temp_c)          (0 inside 15-25C)
+--         - 2.5 if slot contains dark hours (is_day=0)  (#96)
 --   clamp to [0, 10]
 --
 -- Uses the middle segment per route (dynamic: floor(max_segment_index / 2)).
@@ -102,6 +103,9 @@ slot_agg AS (
 
 -- Compute score and flags
 -- v3: comfort zone 15-25C, gradual temp penalty below 15C
+-- v4: darkness penalty — slots containing dark hours (is_day=0, i.e. any of
+--   the slot's 3 hours is night) score -2.5, so late/dark starts stop
+--   topping suggestions. Season-aware via Open-Meteo is_day (#96).
 scored AS (
   select
     *,
@@ -116,6 +120,7 @@ scored AS (
           when temp_c > 25 then (temp_c - 25) * 0.4
           else 0
         end
+      - case when is_day = 0 then 2.5 else 0 end
     as raw_score
   from slot_agg
 )

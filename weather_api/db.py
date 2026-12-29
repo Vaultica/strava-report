@@ -387,6 +387,7 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
             - 0.10 * max(0, wind_kmh - 15)
             - 0.15 * max(0, gust_kmh - 30)
             - temp_penalty
+            - (2.5 if closest.get('is_day') == 0 else 0.0)  # darkness penalty (#96)
         )
 
         # Relative wind classification
