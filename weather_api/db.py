@@ -52,7 +52,9 @@ def get_windows(days: int = 7, min_score: float = 0, start_hour: int = None) -> 
     FROM `{PROJECT_ID}.{DATASET}.route_weather_windows` w
     JOIN `{PROJECT_ID}.{DATASET}.routes_features` r
       ON r.route_key = w.route_id
-    WHERE w.slot_start >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {days} DAY)
+    -- Keep rides already in progress and the entire last selectable day.
+    WHERE w.slot_end >= CURRENT_TIMESTAMP()
+      AND DATE(w.slot_start) <= DATE_ADD(CURRENT_DATE(), INTERVAL {days} DAY)
       AND w.score >= {min_score}
       AND r.name IS NOT NULL
       AND r.distance_km IS NOT NULL
