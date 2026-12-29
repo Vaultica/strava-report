@@ -8,8 +8,16 @@ import 'route_mini_map.dart';
 class WeatherHeroDisplay extends StatelessWidget {
   final WeatherWindow window;
   final RouteSummary? route;
+  /// #93: bookmark label (e.g. 'Sat 9am') — replaces the slot time line and
+  /// prefixes a star, marking the card as a pinned ride.
+  final String? pinnedLabel;
 
-  const WeatherHeroDisplay({super.key, required this.window, this.route});
+  const WeatherHeroDisplay({
+    super.key,
+    required this.window,
+    this.route,
+    this.pinnedLabel,
+  });
 
   /// Determine condition from flags + precipitation data.
   _Condition _condition() {
@@ -146,10 +154,14 @@ class WeatherHeroDisplay extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
-                  // Date + short time + distance
+                  // Date + short time + distance — or the pinned bookmark
+                  // label (star + preferred start) for bookmarked rides (#93)
                   Text(
-                    '${_relativeDay(window.day)} · ${_shortTimeRange()}'
-                    '${route != null ? ' · ${route!.distanceKm.toStringAsFixed(0)}km' : ''}',
+                    pinnedLabel != null
+                        ? '★ $pinnedLabel'
+                            '${route != null ? ' · ${route!.distanceKm.toStringAsFixed(0)}km' : ''}'
+                        : '${_relativeDay(window.day)} · ${_shortTimeRange()}'
+                            '${route != null ? ' · ${route!.distanceKm.toStringAsFixed(0)}km' : ''}',
                     style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 13,

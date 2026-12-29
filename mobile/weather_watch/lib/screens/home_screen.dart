@@ -16,15 +16,33 @@ DateTime anchorToStartHour(DateTime now, int startHour) {
       : now;
 }
 
+/// Hero carousel composition (#93): pinned bookmark windows first (caller
+/// sorts them by preferred start), then highest-scoring filtered windows,
+/// excluding routes already pinned. Returns at most [max] windows.
+List<WeatherWindow> composeHeroWindows(
+  List<WeatherWindow> filtered,
+  List<WeatherWindow> pinned, {
+  int max = 3,
+}) {
+  final pinnedIds = pinned.map((w) => w.routeId).toSet();
+  final rest = [...filtered]..sort((a, b) => b.score.compareTo(a.score));
+  return [...pinned, ...rest.where((w) => !pinnedIds.contains(w.routeId))]
+      .take(max)
+      .toList();
+}
+
 class HomeScreen extends StatefulWidget {
   final List<WeatherWindow> windows;
   final List<RouteSummary> routes;
   final Position? userPosition;
   final FilterState filters;
   final DateTime? lastUpdated;
+  final List<Bookmark> bookmarks;
+  final List<WeatherWindow> pinnedWindows;
   final ValueChanged<FilterState> onFiltersChanged;
   final VoidCallback onOpenFilterSheet;
   final Future<void> Function() onRefresh;
+  final VoidCallback onBookmarksChanged;
 
   const HomeScreen({
     super.key,
@@ -33,9 +51,12 @@ class HomeScreen extends StatefulWidget {
     this.userPosition,
     required this.filters,
     this.lastUpdated,
+    required this.bookmarks,
+    required this.pinnedWindows,
     required this.onFiltersChanged,
     required this.onOpenFilterSheet,
     required this.onRefresh,
+    required this.onBookmarksChanged,
   });
 
   @override
@@ -213,9 +234,25 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
 
-    // Top 3 windows by score for carousel
-    final topWindows = [...windows]..sort((a, b) => b.score.compareTo(a.score));
-    final top3 = topWindows.take(3).toList();
+    // Hero carousel (#93): bookmarked rides pinned first — forecast for their
+    // preferred start — then top-scoring windows fill the remaining slots.
+    // Expired pins (preferred start passed) stay stored but are not pinned.
+    final now = DateTime.now();
+    final activeBookmarks = widget.bookmarks
+        .where((b) => b.preferredStart.isAfter(now))
+        .toList()
+      ..sort((a, b) => a.preferredStart.compareTo(b.preferredStart));
+    final pinned = <WeatherWindow>[];
+    for (final b in activeBookmarks) {
+      for (final w in widget.pinnedWindows) {
+        if (w.routeId == b.routeId) {
+          pinned.add(w);
+          break;
+        }
+      }
+    }
+    final bookmarkByRoute = {for (final b in activeBookmarks) b.routeId: b};
+    final top3 = composeHeroWindows(windows, pinned);
 
     return RefreshIndicator(
       onRefresh: widget.onRefresh,
@@ -231,6 +268,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 itemBuilder: (context, index) {
                   final w = top3[index];
                   final route = _findRoute(w.routeId);
+                  final bookmark = bookmarkByRoute[w.routeId];
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     child: InkWell(
@@ -243,8 +281,13 @@ class _HomeScreenState extends State<HomeScreen> {
                             route: route,
                           ),
                         ),
+                      ).then((_) => widget.onBookmarksChanged()),
+                      child: WeatherHeroDisplay(
+                        window: w,
+                        route: route,
+                        pinnedLabel:
+                            bookmark != null ? bookmarkLabel(bookmark.preferredStart) : null,
                       ),
-                      child: WeatherHeroDisplay(window: w, route: route),
                     ),
                   );
                 },
@@ -389,7 +432,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
-          if (days.isEmpty)
+          if (days.isEmpty && top3.isEmpty)
             const Padding(
               padding: EdgeInsets.all(32),
               child: Center(child: Text('No windows found')),
@@ -426,7 +469,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       route: route,
                     ),
                   ),
-                ),
+                ).then((_) => widget.onBookmarksChanged()),
               );
             }),
           ],

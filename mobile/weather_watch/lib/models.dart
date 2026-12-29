@@ -57,11 +57,84 @@ class WeatherWindow {
         flags: (json['flags'] as List<dynamic>?)?.cast<String>() ?? [],
       );
 
+  /// Synthetic window for a bookmarked ride's preferred start (#93) — the
+  /// hero card shows RideScore conditions aggregated over segments, not a
+  /// 3-hourly slot. Times stay UTC, matching API windows.
+  factory WeatherWindow.fromRideScore(RideScore rs, {String? routeName}) {
+    final segs = rs.segments;
+    final temps = segs.where((s) => s.tempC != null).map((s) => s.tempC!).toList();
+    final precips = segs.where((s) => s.precipProb != null).map((s) => s.precipProb!).toList();
+    final winds = segs.where((s) => s.windKmh != null).map((s) => s.windKmh!).toList();
+    final gusts = segs.where((s) => s.gustKmh != null).map((s) => s.gustKmh!).toList();
+    final codes = segs.where((s) => s.weatherCode != null).map((s) => s.weatherCode!).toList();
+
+    double maxOf(List<double> l) => l.reduce((a, b) => a > b ? a : b);
+    int maxIntOf(List<int> l) => l.reduce((a, b) => a > b ? a : b);
+
+    final flags = <String>[];
+    if (codes.any((c) => (c >= 71 && c <= 77) || c == 85 || c == 86)) {
+      flags.add('snow');
+    } else if (codes.any((c) => (c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95)) {
+      flags.add('rain');
+    } else if (winds.isNotEmpty && maxOf(winds) >= 30) {
+      flags.add('wind');
+    } else if (codes.any((c) => (c >= 1 && c <= 3) || c == 45 || c == 48)) {
+      flags.add('cloud');
+    }
+
+    final start = rs.startTime;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return WeatherWindow(
+      routeId: rs.routeId,
+      routeName: routeName,
+      day: '${start.year}-${two(start.month)}-${two(start.day)}',
+      slotStart: start,
+      slotEnd: start.add(Duration(minutes: (rs.totalDurationHours * 60).round())),
+      score: rs.overallScore,
+      precipProb: precips.isEmpty ? null : maxIntOf(precips),
+      windKmh: winds.isEmpty ? null : maxOf(winds),
+      gustKmh: gusts.isEmpty ? null : maxOf(gusts),
+      tempC: temps.isEmpty ? null : temps.reduce((a, b) => a + b) / temps.length,
+      flags: flags,
+    );
+  }
+
   String get timeRange {
     final start = '${slotStart.hour.toString().padLeft(2, '0')}:00';
     final end = '${slotEnd.hour.toString().padLeft(2, '0')}:00';
     return '$start–$end';
   }
+}
+
+/// A pinned ride (#93): always surfaced in the hero card with the forecast
+/// for [preferredStart] (device local time), even when filters exclude it.
+/// Persisted via SharedPreferences under 'bookmarks' (JSON list).
+class Bookmark {
+  final String routeId;
+  final DateTime preferredStart;
+
+  const Bookmark({required this.routeId, required this.preferredStart});
+
+  Map<String, dynamic> toJson() => {
+        'routeId': routeId,
+        'preferredStart': preferredStart.toIso8601String(),
+      };
+
+  factory Bookmark.fromJson(Map<String, dynamic> json) => Bookmark(
+        routeId: json['routeId'] as String,
+        preferredStart: DateTime.parse(json['preferredStart'] as String),
+      );
+}
+
+/// Short label for a bookmark's preferred start, e.g. 'Sat 9am' (#93).
+String bookmarkLabel(DateTime start) {
+  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  final hour = start.hour;
+  final hour12 = hour == 0 ? 12 : hour > 12 ? hour - 12 : hour;
+  final ampm = hour >= 12 ? 'pm' : 'am';
+  final minute =
+      start.minute == 0 ? '' : ':${start.minute.toString().padLeft(2, '0')}';
+  return '${weekdays[start.weekday - 1]} $hour12$minute$ampm';
 }
 
 class RouteSummary {

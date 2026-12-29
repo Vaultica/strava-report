@@ -50,6 +50,8 @@ class _MainScreenState extends State<MainScreen> {
   List<WeatherWindow> _windows = [];
   List<RouteSummary> _routes = [];
   List<Alert> _alerts = [];
+  List<Bookmark> _bookmarks = []; // #93
+  List<WeatherWindow> _pinnedWindows = []; // #93 — synthetic hero windows
   bool _loading = false;
   Position? _userPosition;
   DateTime? _lastUpdated;
@@ -98,6 +100,12 @@ class _MainScreenState extends State<MainScreen> {
     } else if (filtersJson != null) {
       _filters = FilterState.fromJson(jsonDecode(filtersJson));
     }
+    final bookmarksJson = prefs.getString('bookmarks');
+    if (bookmarksJson != null) {
+      _bookmarks = (jsonDecode(bookmarksJson) as List)
+          .map((e) => Bookmark.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
     // Prompt for API key on first launch if not in mock mode
     if (!_useMock && _apiKey.isEmpty && mounted) {
       final key = await _promptApiKey();
@@ -113,6 +121,44 @@ class _MainScreenState extends State<MainScreen> {
     if (_useMock) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('filters', jsonEncode(_filters.toJson()));
+  }
+
+  /// Refetch RideCast scores for bookmarked rides whose preferred start is
+  /// still ahead, and rebuild their synthetic hero windows (#93). Expired
+  /// pins stay stored but are not pinned; failures (e.g. beyond the forecast
+  /// horizon) skip that pin.
+  Future<void> _reloadPinned() async {
+    if (_useMock || _apiKey.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final json = prefs.getString('bookmarks');
+    final bookmarks = json == null
+        ? <Bookmark>[]
+        : (jsonDecode(json) as List)
+            .map((e) => Bookmark.fromJson(e as Map<String, dynamic>))
+            .toList();
+    final now = DateTime.now();
+    final api = ApiClient(baseUrl: _baseUrl, apiKey: _apiKey);
+    final pinned = <WeatherWindow>[];
+    for (final b in bookmarks) {
+      if (!b.preferredStart.isAfter(now)) continue;
+      try {
+        final score = await api.getRideScore(b.routeId, startTime: b.preferredStart);
+        RouteSummary? route;
+        for (final r in _routes) {
+          if (r.routeId == b.routeId) {
+            route = r;
+            break;
+          }
+        }
+        pinned.add(WeatherWindow.fromRideScore(score, routeName: route?.routeName));
+      } catch (_) {}
+    }
+    if (mounted) {
+      setState(() {
+        _bookmarks = bookmarks;
+        _pinnedWindows = pinned;
+      });
+    }
   }
 
   Future<void> _openFilterSheet() async {
@@ -198,6 +244,7 @@ class _MainScreenState extends State<MainScreen> {
         _loading = false;
         _lastUpdated = DateTime.now();
       });
+      await _reloadPinned();
     } catch (e) {
       setState(() => _loading = false);
       if (mounted) {
@@ -291,6 +338,9 @@ class _MainScreenState extends State<MainScreen> {
         userPosition: _userPosition,
         filters: _filters,
         lastUpdated: _lastUpdated,
+        bookmarks: _bookmarks,
+        pinnedWindows: _pinnedWindows,
+        onBookmarksChanged: _reloadPinned,
         onFiltersChanged: (f) => setState(() {
           _filters = f;
           _saveFilters();

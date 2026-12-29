@@ -3,6 +3,7 @@
 // Includes route map + elevation profile (#52).
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -42,6 +43,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
 
   RouteDetail? _routeDetail;
   bool _loadingDetail = false;
+
+  Bookmark? _bookmark; // #93 — pinned ride for the hero card
 
   static const double _minMultiplier = 0.8;
   static const double _maxMultiplier = 1.2;
@@ -94,11 +97,57 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   Future<void> _initApi() async {
     final prefs = await SharedPreferences.getInstance();
     final apiKey = prefs.getString('api_key') ?? '';
+    if (widget.route != null) {
+      for (final b in _readBookmarks(prefs)) {
+        if (b.routeId == widget.route!.routeId) {
+          _bookmark = b;
+          break;
+        }
+      }
+    }
     if (apiKey.isEmpty || !mounted) return;
     setState(() => _api = ApiClient(baseUrl: _baseUrl, apiKey: apiKey));
     _fetchRideScore();
     _fetchConditionsSummary();
     _fetchRouteDetail();
+  }
+
+  List<Bookmark> _readBookmarks(SharedPreferences prefs) {
+    final json = prefs.getString('bookmarks');
+    if (json == null) return [];
+    return (jsonDecode(json) as List)
+        .map((e) => Bookmark.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Star toggle (#93): bookmarked → remove; otherwise pick a preferred
+  /// start (defaults to the screen's current start time) and pin to hero.
+  Future<void> _toggleBookmark() async {
+    final route = widget.route;
+    if (route == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final list = _readBookmarks(prefs);
+    list.removeWhere((b) => b.routeId == route.routeId);
+    if (_bookmark != null) {
+      await prefs.setString('bookmarks', jsonEncode(list.map((b) => b.toJson()).toList()));
+      if (mounted) {
+        setState(() => _bookmark = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Bookmark removed')),
+        );
+      }
+      return;
+    }
+    final picked = await _pickDateTime(_startTime);
+    if (picked == null || !mounted) return;
+    final bookmark = Bookmark(routeId: route.routeId, preferredStart: picked);
+    list.add(bookmark);
+    await prefs.setString('bookmarks', jsonEncode(list.map((b) => b.toJson()).toList()));
+    if (!mounted) return;
+    setState(() => _bookmark = bookmark);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Pinned to hero · ${bookmarkLabel(picked)}')),
+    );
   }
 
   // Debounced so dragging the speed slider doesn't spray LLM calls.
@@ -206,23 +255,27 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     _fetchConditionsSummary();
   }
 
-  Future<void> _pickStartTime() async {
-    if (!mounted) return;
+  Future<DateTime?> _pickDateTime(DateTime initial) async {
+    if (!mounted) return null;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _startTime,
+      initialDate: initial,
       firstDate: DateTime.now(),
       lastDate: DateTime.now().add(const Duration(days: 7)),
     );
-    if (picked == null || !mounted) return;
+    if (picked == null || !mounted) return null;
     final time = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(_startTime),
+      initialTime: TimeOfDay.fromDateTime(initial),
     );
-    if (time == null || !mounted) return;
-    setState(() {
-      _startTime = DateTime(picked.year, picked.month, picked.day, time.hour, time.minute);
-    });
+    if (time == null || !mounted) return null;
+    return DateTime(picked.year, picked.month, picked.day, time.hour, time.minute);
+  }
+
+  Future<void> _pickStartTime() async {
+    final picked = await _pickDateTime(_startTime);
+    if (picked == null) return;
+    setState(() => _startTime = picked);
     _fetchRideScore();
     _fetchConditionsSummary();
   }
@@ -233,7 +286,17 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final window = widget.window;
     final title = window?.routeName ?? route?.routeName ?? 'Route';
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(
+        title: Text(title),
+        actions: [
+          if (widget.route != null)
+            IconButton(
+              icon: Icon(_bookmark != null ? Icons.star : Icons.star_border),
+              tooltip: _bookmark != null ? 'Remove bookmark' : 'Pin to hero',
+              onPressed: _toggleBookmark,
+            ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
