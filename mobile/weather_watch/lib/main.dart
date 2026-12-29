@@ -315,11 +315,12 @@ class _MainScreenState extends State<MainScreen> {
             const RideCastLogo(size: 28),
             const SizedBox(width: 8),
             const Text(
-              'RideCast',
+              'RIDECAST',
               style: TextStyle(
-                fontFamily: 'Quicksand',
-                fontWeight: FontWeight.w500,
-                letterSpacing: 1,
+                fontFamily: 'Barlow Condensed',
+                fontSize: 23,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.46,
               ),
             ),
           ],
