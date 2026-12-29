@@ -19,67 +19,74 @@ class WeatherHeroDisplay extends StatelessWidget {
     this.pinnedLabel,
   });
 
-  /// Determine condition from flags + precipitation data.
-  _Condition _condition() {
-    final flags = window.flags.map((f) => f.toLowerCase()).toList();
-    final precipProb = window.precipProb ?? 0;
-    final windKmh = window.windKmh ?? 0;
-    final gustKmh = window.gustKmh ?? 0;
+  Widget _icon(IconData data) =>
+      Icon(data, size: 64, color: Colors.white.withValues(alpha: 0.9));
 
-    if (flags.any((f) => f.contains('snow') || f.contains('ice'))) {
-      return _Condition.snow;
-    } else if (flags.any((f) => f.contains('rain') || f.contains('wet')) ||
-        precipProb >= 50) {
-      return _Condition.rain;
-    } else if (flags.any((f) => f.contains('gust') || f.contains('wind')) ||
-        gustKmh >= 40 || windKmh >= 30) {
-      return _Condition.wind;
-    } else if (flags.any((f) => f.contains('cloud') || f.contains('overcast'))) {
-      return _Condition.cloudy;
-    } else {
-      return _Condition.sunny;
-    }
+  /// Moon + cloud composite for partly cloudy at night — the classic icon
+  /// set has no moon+cloud glyph (#95 feedback: partly must not look like
+  /// overcast's plain cloud).
+  Widget _partlyNightIcon() {
+    final color = Colors.white.withValues(alpha: 0.9);
+    return SizedBox(
+      width: 64,
+      height: 64,
+      child: Stack(
+        children: [
+          Positioned(
+            top: 2,
+            right: 2,
+            child: Icon(Icons.dark_mode, size: 36, color: color),
+          ),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            child: Icon(Icons.cloud, size: 42, color: color),
+          ),
+        ],
+      ),
+    );
   }
 
-  (List<Color>, IconData, String) _style(_Condition c) {
+  /// Background style for a condition (#95): sky-condition backgrounds with
+  /// day/night variants for clear/partly/overcast (via window.isDay).
+  /// Wind is NOT a background condition (owner decision) — it stays visible
+  /// in the details row.
+  (List<Color>, Widget, String) _style(HeroCondition c) {
+    final night = window.isDay == 0;
     switch (c) {
-      case _Condition.sunny:
-        return (
-          [Color(0xFF4A90D9), Color(0xFF7BB8E8)],
-          Icons.wb_sunny,
-          'Sunny',
-        );
-      case _Condition.cloudy:
-        return (
-          [Color(0xFF78909C), Color(0xFFB0BEC5)],
-          Icons.cloud,
-          'Cloudy',
-        );
-      case _Condition.rain:
-        return (
-          [Color(0xFF1565C0), Color(0xFF42A5F5)],
-          Icons.grain,
-          'Rain likely',
-        );
-      case _Condition.snow:
-        return (
-          [Color(0xFF546E7A), Color(0xFF90A4AE)],
-          Icons.ac_unit,
-          'Snow / ice',
-        );
-      case _Condition.wind:
-        return (
-          [Color(0xFF00695C), Color(0xFF4DB6AC)],
-          Icons.air,
-          'Windy',
-        );
+      case HeroCondition.clear:
+        return night
+            ? ([Color(0xFF0D1B3E), Color(0xFF1E3A6E)], _icon(Icons.dark_mode), 'Clear night')
+            : ([Color(0xFF4A90D9), Color(0xFF7BB8E8)], _icon(Icons.wb_sunny), 'Sunny');
+      case HeroCondition.partly:
+        return night
+            ? ([Color(0xFF33456B), Color(0xFF55688F)], _partlyNightIcon(), 'Partly cloudy')
+            : ([Color(0xFF6B8FA8), Color(0xFFA8C4D8)], _icon(Icons.filter_drama), 'Partly cloudy');
+      case HeroCondition.overcast:
+        return night
+            ? ([Color(0xFF3A3A40), Color(0xFF55555E)], _icon(Icons.cloud), 'Overcast')
+            : ([Color(0xFF78909C), Color(0xFFB0BEC5)], _icon(Icons.cloud), 'Overcast');
+      case HeroCondition.fog:
+        return ([Color(0xFF90A4AE), Color(0xFFCFD8DC)], _icon(Icons.foggy), 'Fog');
+      // Rain family: neutral grey ramp, light → dark = intensity (#95 feedback).
+      // Thunderstorm is the exception — purple, clearly distinct from greys.
+      case HeroCondition.drizzle:
+        return ([Color(0xFF9E9E9E), Color(0xFFBDBDBD)], _icon(Icons.grain), 'Drizzle');
+      case HeroCondition.rain:
+        return ([Color(0xFF757575), Color(0xFF9E9E9E)], _icon(Icons.grain), 'Rain');
+      case HeroCondition.heavyRain:
+        return ([Color(0xFF424242), Color(0xFF616161)], _icon(Icons.umbrella), 'Heavy rain');
+      case HeroCondition.snow:
+        return ([Color(0xFF8FAECC), Color(0xFFD6E4F0)], _icon(Icons.ac_unit), 'Snow');
+      case HeroCondition.thunderstorm:
+        return ([Color(0xFF3D2E5C), Color(0xFF5F4B8B)], _icon(Icons.thunderstorm), 'Storm');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final condition = _condition();
-    final (gradient, icon, label) = _style(condition);
+    final condition = heroConditionFor(window);
+    final (gradient, iconWidget, label) = _style(condition);
     final temp = window.tempC;
 
     return Container(
@@ -121,11 +128,7 @@ class WeatherHeroDisplay extends StatelessWidget {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              icon,
-                              size: 64,
-                              color: Colors.white.withValues(alpha: 0.9),
-                            ),
+                            iconWidget,
                             const SizedBox(height: 2),
                             Text(
                               label,
@@ -248,7 +251,64 @@ class WeatherHeroDisplay extends StatelessWidget {
   }
 }
 
-enum _Condition { sunny, cloudy, rain, snow, wind }
+/// Hero background conditions (#95) — sky conditions from sunny to stormy,
+/// with day/night variants for clear/partly/overcast. Wind is deliberately
+/// NOT a background condition (owner decision, #95).
+enum HeroCondition {
+  clear,
+  partly,
+  overcast,
+  fog,
+  drizzle,
+  rain,
+  heavyRain,
+  snow,
+  thunderstorm,
+}
+
+/// WMO weather code → base condition (#95).
+HeroCondition _conditionFromCode(int code) {
+  if (code == 0) return HeroCondition.clear;
+  if (code <= 2) return HeroCondition.partly;
+  if (code == 3) return HeroCondition.overcast;
+  if (code == 45 || code == 48) return HeroCondition.fog;
+  if (code >= 51 && code <= 57) return HeroCondition.drizzle;
+  if (code == 65 || code == 67 || code == 82) return HeroCondition.heavyRain;
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 81)) {
+    return HeroCondition.rain;
+  }
+  if ((code >= 71 && code <= 77) || code == 85 || code == 86) {
+    return HeroCondition.snow;
+  }
+  if (code >= 95) return HeroCondition.thunderstorm;
+  return HeroCondition.partly;
+}
+
+/// Legacy flag/threshold classifier — fallback when weather_code is missing
+/// (pre-rollout data). Mirrors the pre-#95 behaviour minus the wind bucket
+/// (wind is no longer a background condition, #95).
+HeroCondition _fallbackCondition(WeatherWindow window) {
+  final flags = window.flags.map((f) => f.toLowerCase()).toList();
+  final precipProb = window.precipProb ?? 0;
+
+  if (flags.any((f) => f.contains('snow') || f.contains('ice'))) {
+    return HeroCondition.snow;
+  } else if (flags.any((f) => f.contains('rain') || f.contains('wet')) ||
+      precipProb >= 50) {
+    return HeroCondition.rain;
+  } else if (flags.any((f) => f.contains('cloud') || f.contains('overcast'))) {
+    return HeroCondition.overcast;
+  }
+  return HeroCondition.clear;
+}
+
+/// Map a window to its hero background condition (#95): WMO weather code
+/// first; legacy flag classifier as fallback when the code is missing.
+/// No wind override — the background always shows the sky condition.
+HeroCondition heroConditionFor(WeatherWindow window) {
+  final code = window.weatherCode;
+  return code != null ? _conditionFromCode(code) : _fallbackCondition(window);
+}
 
 class _ScorePill extends StatelessWidget {
   final double score;

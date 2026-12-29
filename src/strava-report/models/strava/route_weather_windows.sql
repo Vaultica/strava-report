@@ -16,7 +16,8 @@
 --         - 2.0  * precip_mm              (actual rain)
 --         - 0.10 * max(0, wind_kmh - 15)  (wind above comfort)
 --         - 0.15 * max(0, gust_kmh - 30)  (gusts above comfort)
---         - temp_penalty(temp_c)          (0 inside 8-22C)
+--         - temp_penalty(temp_c)          (0 inside 15-25C)
+--         - 2.5 if slot contains dark hours (is_day=0)  (#96)
 --   clamp to [0, 10]
 --
 -- Uses the middle segment per route (dynamic: floor(max_segment_index / 2)).
@@ -75,13 +76,36 @@ slot_agg AS (
     max(wind_kmh) as wind_kmh,
     max(gust_kmh) as gust_kmh,
     avg(temp_c) as temp_c,
-    max(precip_24h) as precip_24h
+    max(precip_24h) as precip_24h,
+    -- Representative weather code for the slot: severity-weighted pick
+    -- (clear < cloudy < fog < drizzle < rain/snow < thunderstorm) (#95)
+    max_by(
+      weather_code,
+      case
+        when weather_code is null then null
+        when weather_code = 0 then 0
+        when weather_code in (1, 2, 3) then 1
+        when weather_code in (45, 48) then 2
+        when weather_code between 51 and 57 then 3
+        when weather_code between 61 and 67 then 4
+        when weather_code between 71 and 77 then 4
+        when weather_code between 80 and 82 then 4
+        when weather_code in (85, 86) then 4
+        when weather_code >= 95 then 5
+        else 1
+      end
+    ) as weather_code,
+    -- Night if any hour in the slot is dark (worst-wins, #95)
+    min(is_day) as is_day
   from slotted
   group by route_id, slot_start, slot_end
 ),
 
 -- Compute score and flags
 -- v3: comfort zone 15-25C, gradual temp penalty below 15C
+-- v4: darkness penalty — slots containing dark hours (is_day=0, i.e. any of
+--   the slot's 3 hours is night) score -2.5, so late/dark starts stop
+--   topping suggestions. Season-aware via Open-Meteo is_day (#96).
 scored AS (
   select
     *,
@@ -96,6 +120,7 @@ scored AS (
           when temp_c > 25 then (temp_c - 25) * 0.4
           else 0
         end
+      - case when is_day = 0 then 2.5 else 0 end
     as raw_score
   from slot_agg
 )
@@ -111,6 +136,8 @@ select
   wind_kmh,
   gust_kmh,
   temp_c,
+  weather_code,
+  is_day,
   -- Flags as ARRAY<STRING> (filter out NULLs)
   array(
     select flag from unnest([
