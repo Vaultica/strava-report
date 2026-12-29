@@ -19,46 +19,74 @@ class WeatherHeroDisplay extends StatelessWidget {
     this.pinnedLabel,
   });
 
+  Widget _icon(IconData data) =>
+      Icon(data, size: 64, color: Colors.white.withValues(alpha: 0.9));
+
+  /// Moon + cloud composite for partly cloudy at night — the classic icon
+  /// set has no moon+cloud glyph (#95 feedback: partly must not look like
+  /// overcast's plain cloud).
+  Widget _partlyNightIcon() {
+    final color = Colors.white.withValues(alpha: 0.9);
+    return SizedBox(
+      width: 64,
+      height: 64,
+      child: Stack(
+        children: [
+          Positioned(
+            top: 2,
+            right: 2,
+            child: Icon(Icons.dark_mode, size: 36, color: color),
+          ),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            child: Icon(Icons.cloud, size: 42, color: color),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Background style for a condition (#95): sky-condition backgrounds with
   /// day/night variants for clear/partly/overcast (via window.isDay).
   /// Wind is NOT a background condition (owner decision) — it stays visible
   /// in the details row.
-  (List<Color>, IconData, String) _style(HeroCondition c) {
+  (List<Color>, Widget, String) _style(HeroCondition c) {
     final night = window.isDay == 0;
     switch (c) {
       case HeroCondition.clear:
         return night
-            ? ([Color(0xFF0D1B3E), Color(0xFF1E3A6E)], Icons.dark_mode, 'Clear night')
-            : ([Color(0xFF4A90D9), Color(0xFF7BB8E8)], Icons.wb_sunny, 'Sunny');
+            ? ([Color(0xFF0D1B3E), Color(0xFF1E3A6E)], _icon(Icons.dark_mode), 'Clear night')
+            : ([Color(0xFF4A90D9), Color(0xFF7BB8E8)], _icon(Icons.wb_sunny), 'Sunny');
       case HeroCondition.partly:
         return night
-            ? ([Color(0xFF33456B), Color(0xFF55688F)], Icons.cloud, 'Partly cloudy')
-            : ([Color(0xFF6B8FA8), Color(0xFFA8C4D8)], Icons.wb_cloudy, 'Partly cloudy');
+            ? ([Color(0xFF33456B), Color(0xFF55688F)], _partlyNightIcon(), 'Partly cloudy')
+            : ([Color(0xFF6B8FA8), Color(0xFFA8C4D8)], _icon(Icons.filter_drama), 'Partly cloudy');
       case HeroCondition.overcast:
         return night
-            ? ([Color(0xFF3A3A40), Color(0xFF55555E)], Icons.cloud, 'Overcast')
-            : ([Color(0xFF78909C), Color(0xFFB0BEC5)], Icons.cloud, 'Overcast');
+            ? ([Color(0xFF3A3A40), Color(0xFF55555E)], _icon(Icons.cloud), 'Overcast')
+            : ([Color(0xFF78909C), Color(0xFFB0BEC5)], _icon(Icons.cloud), 'Overcast');
       case HeroCondition.fog:
-        return ([Color(0xFF90A4AE), Color(0xFFCFD8DC)], Icons.foggy, 'Fog');
+        return ([Color(0xFF90A4AE), Color(0xFFCFD8DC)], _icon(Icons.foggy), 'Fog');
       // Rain family: neutral grey ramp, light → dark = intensity (#95 feedback).
       // Thunderstorm is the exception — purple, clearly distinct from greys.
       case HeroCondition.drizzle:
-        return ([Color(0xFF9E9E9E), Color(0xFFBDBDBD)], Icons.grain, 'Drizzle');
+        return ([Color(0xFF9E9E9E), Color(0xFFBDBDBD)], _icon(Icons.grain), 'Drizzle');
       case HeroCondition.rain:
-        return ([Color(0xFF757575), Color(0xFF9E9E9E)], Icons.grain, 'Rain');
+        return ([Color(0xFF757575), Color(0xFF9E9E9E)], _icon(Icons.grain), 'Rain');
       case HeroCondition.heavyRain:
-        return ([Color(0xFF424242), Color(0xFF616161)], Icons.umbrella, 'Heavy rain');
+        return ([Color(0xFF424242), Color(0xFF616161)], _icon(Icons.umbrella), 'Heavy rain');
       case HeroCondition.snow:
-        return ([Color(0xFF8FAECC), Color(0xFFD6E4F0)], Icons.ac_unit, 'Snow');
+        return ([Color(0xFF8FAECC), Color(0xFFD6E4F0)], _icon(Icons.ac_unit), 'Snow');
       case HeroCondition.thunderstorm:
-        return ([Color(0xFF3D2E5C), Color(0xFF5F4B8B)], Icons.thunderstorm, 'Storm');
+        return ([Color(0xFF3D2E5C), Color(0xFF5F4B8B)], _icon(Icons.thunderstorm), 'Storm');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final condition = heroConditionFor(window);
-    final (gradient, icon, label) = _style(condition);
+    final (gradient, iconWidget, label) = _style(condition);
     final temp = window.tempC;
 
     return Container(
@@ -100,11 +128,7 @@ class WeatherHeroDisplay extends StatelessWidget {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              icon,
-                              size: 64,
-                              color: Colors.white.withValues(alpha: 0.9),
-                            ),
+                            iconWidget,
                             const SizedBox(height: 2),
                             Text(
                               label,
