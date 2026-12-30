@@ -1,0 +1,49 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Issue #83 score-trend spike</title><style>
+:root { color-scheme: light; font-family: system-ui, sans-serif; color: #1f2328; background: #f6f8fa; }
+body { margin: 0; line-height: 1.5; }
+main { max-width: 1100px; margin: 2rem auto; padding: 2rem; background: white; border: 1px solid #d1d9e0; border-radius: 12px; }
+h1, h2 { line-height: 1.2; }
+h1 { margin-top: 0; }
+a { color: #0969da; }
+.notice { padding: 1rem; background: #fff8c5; border: 1px solid #d4a72c; border-radius: 8px; }
+.cards { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.5rem 0; }
+.card { flex: 1 1 150px; padding: 1rem; background: #f6f8fa; border-radius: 8px; }
+.card strong { display: block; font-size: 1.5rem; }
+table { width: 100%; border-collapse: collapse; margin: 1rem 0 2rem; font-size: .9rem; }
+th, td { padding: .55rem; border-bottom: 1px solid #d1d9e0; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.pass { color: #116329; font-weight: 700; }
+.fail { color: #cf222e; font-weight: 700; }
+svg { width: 100%; height: auto; background: #fff; border: 1px solid #d1d9e0; border-radius: 8px; }
+.muted { color: #59636e; }
+code { overflow-wrap: anywhere; }
+footer { margin-top: 2rem; color: #59636e; font-size: .85rem; }
+</style></head><body><main>
+<h1>Issue #83 score-trend spike</h1>
+<p class="notice"><strong>QA-only, data-first spike.</strong> No Flutter, API, production dataset, or deployment changes. The selected start is <strong>2026-12-31 09:00 UTC</strong>, with ingestion history bounded to the preceding seven days.</p>
+<div class="cards">
+<div class="card"><strong>3</strong>sample routes</div>
+<div class="card"><strong>6</strong>real score points</div>
+<div class="card"><strong>0</strong>excluded vintages</div>
+<div class="card"><strong>6/6</strong>full-raw parity</div>
+<div class="card"><strong>3/3</strong>latest parity</div>
+</div>
+<p>QA currently provides only <strong>two usable vintages per route</strong>. The charts prove reconstruction and rendering, but do not yet show a meaningful seven-day trend. Empty, one-point, and many-point app states still need synthetic fixtures.</p>
+<h2>Routes</h2>
+<table><thead><tr><th>Route</th><th>km</th><th>Segments</th><th>Points</th><th>Score range</th><th>Latest</th><th>Query</th><th>Score avg</th></tr></thead><tbody><tr><td><a href="col-de-siu.html">Col de Siu</a><br><code>rwgps:30884395</code></td><td class="num">40.2</td><td class="num">4</td><td class="num">2</td><td class="num">0.55–3.38</td><td class="num">0.55</td><td class="num">1359 ms</td><td class="num">0.066 ms</td></tr><tr><td><a href="voiron-loop.html">Voiron Loop 1: Lake Paladru Scenic Loop</a><br><code>rwgps:56436869</code></td><td class="num">44.4</td><td class="num">5</td><td class="num">2</td><td class="num">0.00–2.14</td><td class="num">2.14</td><td class="num">1289 ms</td><td class="num">0.040 ms</td></tr><tr><td><a href="tour-of-sussex.html">Tour of Sussex</a><br><code>rwgps:40752032</code></td><td class="num">339.6</td><td class="num">34</td><td class="num">2</td><td class="num">1.92–2.82</td><td class="num">1.92</td><td class="num">1577 ms</td><td class="num">0.231 ms</td></tr></tbody></table>
+<h2>Query performance</h2>
+<table><thead><tr><th>Route</th><th>Dry-run estimate</th><th>Actual processed</th><th>Latency</th><th>Slot time</th><th>Rows</th></tr></thead><tbody><tr><td>Col de Siu</td><td class="num">188.9 MB</td><td class="num">182.2 MB</td><td class="num">1359 ms</td><td class="num">275 ms</td><td class="num">8</td></tr><tr><td>Voiron Loop 1: Lake Paladru Scenic Loop</td><td class="num">188.9 MB</td><td class="num">182.2 MB</td><td class="num">1289 ms</td><td class="num">214 ms</td><td class="num">10</td></tr><tr><td>Tour of Sussex</td><td class="num">188.9 MB</td><td class="num">182.2 MB</td><td class="num">1577 ms</td><td class="num">288 ms</td><td class="num">68</td></tr></tbody></table>
+<p><strong>Cost finding:</strong> each single-route query processed the same 182.2 MB as the others. Filtering to one route did not reduce the scan, so one bounded multi-route extract is cheaper than repeated per-route queries. Across all exploratory and repeated executions, this spike processed 1309.5 MB and was billed for 1334.8 MB; dry runs are excluded.</p>
+<h2>Exclusions</h2>
+<p>No partial or schema-incompatible vintages were found in the bounded QA extract.</p>
+<p class="muted">Synthetic self-checks: partial_vintage_exclusion=passed, null_metric_exclusion=passed, aggregate_only_output=passed. Partial vintages are excluded and logged, never converted to 0.0.</p>
+<h2>Files</h2>
+<ul>
+<li><a href="results.json">Aggregate results and query metrics</a></li>
+<li><a href="README.md">Findings, reproduction steps, and go/no-go recommendation</a></li>
+<li><a href="../../../scripts/spikes/issue_83_score_trend.py">Generator using the production scorer</a></li>
+<li><a href="../../../scripts/spikes/issue_83_queries.sql">Bounded QA SQL extracts</a></li>
+</ul>
+<footer>Generated from bounded <code>secret-compass-181513.strava_qa</code> extracts. Raw forecast rows and precise coordinates are deliberately excluded from committed outputs.</footer>
+</main></body></html>

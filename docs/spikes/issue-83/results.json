@@ -1,0 +1,344 @@
+{
+  "issue": 83,
+  "status": "QA data-first spike; no app integration",
+  "generated_at": "2026-12-30T21:13:45.789Z",
+  "start_time": "2026-12-31T09:00:00+00:00",
+  "ingestion_window": {
+    "after": "2026-12-23T21:13:45+00:00",
+    "before": "2026-12-30T21:13:45+00:00"
+  },
+  "summary": {
+    "route_count": 3,
+    "point_count": 6,
+    "excluded_vintage_count": 0,
+    "parity_passed_count": 6,
+    "latest_parity_passed_count": 3,
+    "all_parity_passed": true,
+    "all_latest_parity_passed": true
+  },
+  "routes": [
+    {
+      "route_id": "rwgps:30884395",
+      "slug": "col-de-siu",
+      "name": "Col de Siu",
+      "distance_km": 40.2,
+      "base_speed_kmh": 20.8,
+      "speed_confidence": "high",
+      "expected_segments": 4,
+      "expected_forecast_times": 4,
+      "total_hours": 1.9326923076923077,
+      "upper_seconds": 14158,
+      "points": [
+        {
+          "ingested_at": "2026-12-27T15:38:03.864191Z",
+          "score": 3.38,
+          "direct_score": 3.38,
+          "absolute_delta": 0.0,
+          "parity_passed": true,
+          "segment_parity_passed": true,
+          "segment_count": 4,
+          "full_row_count": 16,
+          "closest_row_count": 4,
+          "direct_scoring_ms": 0.213,
+          "reconstruction_scoring_ms": 0.084
+        },
+        {
+          "ingested_at": "2026-12-29T11:15:05.798116Z",
+          "score": 0.55,
+          "direct_score": 0.55,
+          "absolute_delta": 0.0,
+          "parity_passed": true,
+          "segment_parity_passed": true,
+          "segment_count": 4,
+          "full_row_count": 16,
+          "closest_row_count": 4,
+          "direct_scoring_ms": 0.068,
+          "reconstruction_scoring_ms": 0.047
+        }
+      ],
+      "score_min": 0.55,
+      "score_max": 3.38,
+      "latest_parity": {
+        "ingested_at": "2026-12-29T11:15:05.798116Z",
+        "staging_score": 0.55,
+        "reconstructed_score": 0.55,
+        "latest_absolute_delta": 0.0,
+        "staging_vs_full_raw_delta": 0.0,
+        "segment_parity_passed": true,
+        "parity_passed": true,
+        "staging_scoring_ms": 0.043,
+        "staging_row_count": 16
+      },
+      "performance": {
+        "query": {
+          "route_id": "rwgps:30884395",
+          "rows": 8,
+          "bytes_processed": 182224451,
+          "bytes_billed": 182452224,
+          "dry_run_bytes_processed": 188863283,
+          "slot_ms": 275,
+          "elapsed_ms": 1359
+        },
+        "direct_scoring_ms_avg": 0.141,
+        "reconstruction_scoring_ms_avg": 0.066
+      }
+    },
+    {
+      "route_id": "rwgps:56436869",
+      "slug": "voiron-loop",
+      "name": "Voiron Loop 1: Lake Paladru Scenic Loop",
+      "distance_km": 44.4,
+      "base_speed_kmh": 24.3,
+      "speed_confidence": "high",
+      "expected_segments": 5,
+      "expected_forecast_times": 4,
+      "total_hours": 1.8271604938271604,
+      "upper_seconds": 13778,
+      "points": [
+        {
+          "ingested_at": "2026-12-27T15:38:03.864191Z",
+          "score": 0.0,
+          "direct_score": 0.0,
+          "absolute_delta": 0.0,
+          "parity_passed": true,
+          "segment_parity_passed": true,
+          "segment_count": 5,
+          "full_row_count": 20,
+          "closest_row_count": 5,
+          "direct_scoring_ms": 0.052,
+          "reconstruction_scoring_ms": 0.039
+        },
+        {
+          "ingested_at": "2026-12-29T11:15:05.798116Z",
+          "score": 2.14,
+          "direct_score": 2.14,
+          "absolute_delta": 0.0,
+          "parity_passed": true,
+          "segment_parity_passed": true,
+          "segment_count": 5,
+          "full_row_count": 20,
+          "closest_row_count": 5,
+          "direct_scoring_ms": 0.053,
+          "reconstruction_scoring_ms": 0.04
+        }
+      ],
+      "score_min": 0.0,
+      "score_max": 2.14,
+      "latest_parity": {
+        "ingested_at": "2026-12-29T11:15:05.798116Z",
+        "staging_score": 2.14,
+        "reconstructed_score": 2.14,
+        "latest_absolute_delta": 0.0,
+        "staging_vs_full_raw_delta": 0.0,
+        "segment_parity_passed": true,
+        "parity_passed": true,
+        "staging_scoring_ms": 0.046,
+        "staging_row_count": 20
+      },
+      "performance": {
+        "query": {
+          "route_id": "rwgps:56436869",
+          "rows": 10,
+          "bytes_processed": 182224451,
+          "bytes_billed": 182452224,
+          "dry_run_bytes_processed": 188863283,
+          "slot_ms": 214,
+          "elapsed_ms": 1289
+        },
+        "direct_scoring_ms_avg": 0.052,
+        "reconstruction_scoring_ms_avg": 0.04
+      }
+    },
+    {
+      "route_id": "rwgps:40752032",
+      "slug": "tour-of-sussex",
+      "name": "Tour of Sussex",
+      "distance_km": 339.6,
+      "base_speed_kmh": 24.1,
+      "speed_confidence": "high",
+      "expected_segments": 34,
+      "expected_forecast_times": 17,
+      "total_hours": 14.091286307053942,
+      "upper_seconds": 57929,
+      "points": [
+        {
+          "ingested_at": "2026-12-27T15:38:03.864191Z",
+          "score": 2.82,
+          "direct_score": 2.82,
+          "absolute_delta": 0.0,
+          "parity_passed": true,
+          "segment_parity_passed": true,
+          "segment_count": 34,
+          "full_row_count": 578,
+          "closest_row_count": 34,
+          "direct_scoring_ms": 0.449,
+          "reconstruction_scoring_ms": 0.24
+        },
+        {
+          "ingested_at": "2026-12-29T11:15:05.798116Z",
+          "score": 1.92,
+          "direct_score": 1.92,
+          "absolute_delta": 0.0,
+          "parity_passed": true,
+          "segment_parity_passed": true,
+          "segment_count": 34,
+          "full_row_count": 578,
+          "closest_row_count": 34,
+          "direct_scoring_ms": 0.405,
+          "reconstruction_scoring_ms": 0.223
+        }
+      ],
+      "score_min": 1.92,
+      "score_max": 2.82,
+      "latest_parity": {
+        "ingested_at": "2026-12-29T11:15:05.798116Z",
+        "staging_score": 1.92,
+        "reconstructed_score": 1.92,
+        "latest_absolute_delta": 0.0,
+        "staging_vs_full_raw_delta": 0.0,
+        "segment_parity_passed": true,
+        "parity_passed": true,
+        "staging_scoring_ms": 0.474,
+        "staging_row_count": 578
+      },
+      "performance": {
+        "query": {
+          "route_id": "rwgps:40752032",
+          "rows": 68,
+          "bytes_processed": 182224451,
+          "bytes_billed": 182452224,
+          "dry_run_bytes_processed": 188863283,
+          "slot_ms": 288,
+          "elapsed_ms": 1577
+        },
+        "direct_scoring_ms_avg": 0.427,
+        "reconstruction_scoring_ms_avg": 0.231
+      }
+    }
+  ],
+  "exclusions": [],
+  "query_metrics": {
+    "stages": [
+      {
+        "stage": "route-selection",
+        "rows": 20,
+        "bytes_processed": 32885700,
+        "bytes_billed": 33554432,
+        "slot_ms": 213,
+        "elapsed_ms": 2138
+      },
+      {
+        "stage": "typical-route-selection",
+        "rows": 15,
+        "bytes_processed": 88326852,
+        "bytes_billed": 89128960,
+        "slot_ms": 209,
+        "elapsed_ms": 1537
+      },
+      {
+        "stage": "coverage",
+        "rows": 6,
+        "bytes_processed": 88273680,
+        "bytes_billed": 89128960,
+        "slot_ms": 233,
+        "elapsed_ms": null
+      },
+      {
+        "stage": "params",
+        "rows": 3,
+        "bytes_processed": 53172,
+        "bytes_billed": 20971520,
+        "slot_ms": 15,
+        "elapsed_ms": null
+      },
+      {
+        "stage": "closest-dry-run",
+        "rows": 0,
+        "bytes_processed": 188863283,
+        "bytes_billed": 0,
+        "slot_ms": null,
+        "elapsed_ms": null
+      },
+      {
+        "stage": "latest-dry-run",
+        "rows": 0,
+        "bytes_processed": 188863283,
+        "bytes_billed": 0,
+        "slot_ms": null,
+        "elapsed_ms": null
+      },
+      {
+        "stage": "full-raw-dry-run",
+        "rows": 0,
+        "bytes_processed": 188863283,
+        "bytes_billed": 0,
+        "slot_ms": null,
+        "elapsed_ms": null
+      },
+      {
+        "stage": "closest-combined",
+        "rows": 86,
+        "bytes_processed": 188863283,
+        "bytes_billed": 189792256,
+        "slot_ms": 770,
+        "elapsed_ms": 1724
+      },
+      {
+        "stage": "latest-combined",
+        "rows": 614,
+        "bytes_processed": 182224451,
+        "bytes_billed": 182452224,
+        "slot_ms": 435,
+        "elapsed_ms": null,
+        "note": "Elapsed time was not isolated; its parallel call with the dry run took 2251 ms."
+      },
+      {
+        "stage": "full-raw-combined",
+        "rows": 1228,
+        "bytes_processed": 182224451,
+        "bytes_billed": 182452224,
+        "slot_ms": 506,
+        "elapsed_ms": 2135
+      }
+    ],
+    "per_route_closest": [
+      {
+        "route_id": "rwgps:30884395",
+        "rows": 8,
+        "bytes_processed": 182224451,
+        "bytes_billed": 182452224,
+        "dry_run_bytes_processed": 188863283,
+        "slot_ms": 275,
+        "elapsed_ms": 1359
+      },
+      {
+        "route_id": "rwgps:56436869",
+        "rows": 10,
+        "bytes_processed": 182224451,
+        "bytes_billed": 182452224,
+        "dry_run_bytes_processed": 188863283,
+        "slot_ms": 214,
+        "elapsed_ms": 1289
+      },
+      {
+        "route_id": "rwgps:40752032",
+        "rows": 68,
+        "bytes_processed": 182224451,
+        "bytes_billed": 182452224,
+        "dry_run_bytes_processed": 188863283,
+        "slot_ms": 288,
+        "elapsed_ms": 1577
+      }
+    ],
+    "session_totals": {
+      "bytes_processed": 1309524942,
+      "bytes_billed": 1334837248,
+      "note": "Includes exploratory, combined, and repeated per-route executions; dry runs are excluded."
+    }
+  },
+  "self_checks": {
+    "partial_vintage_exclusion": "passed",
+    "null_metric_exclusion": "passed",
+    "aggregate_only_output": "passed"
+  }
+}
