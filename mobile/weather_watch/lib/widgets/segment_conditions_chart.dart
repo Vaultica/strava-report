@@ -185,10 +185,11 @@ class _SegmentConditionsChartState extends State<SegmentConditionsChart> {
         lineBarsData: [
           LineChartBarData(
             spots: spots,
-            isCurved: false,
+            isCurved: true,
+            preventCurveOverShooting: true,
             color: color,
             barWidth: 2,
-            dotData: const FlDotData(show: true),
+            dotData: const FlDotData(show: false),
             belowBarData: BarAreaData(
               show: true,
               color: color.withValues(alpha: 0.1),
