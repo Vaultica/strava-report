@@ -82,6 +82,27 @@ class ConditionsSummary(BaseModel):
     summary: Optional[str] = None
 
 
+class ScoreTrendPoint(BaseModel):
+    ingested_at: datetime
+    overall_score: float
+    segment_count: int
+
+
+class ScoreTrendExclusion(BaseModel):
+    ingested_at: datetime
+    reason: str
+
+
+class ScoreTrend(BaseModel):
+    route_id: str
+    start_time: datetime
+    as_of: datetime
+    speed_multiplier: float
+    coverage_status: str
+    points: list[ScoreTrendPoint]
+    exclusions: list[ScoreTrendExclusion]
+
+
 class RoutePoint(BaseModel):
     lat: float
     lon: float

@@ -3,6 +3,7 @@
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from google.cloud import bigquery
 
 PROJECT_ID = 'secret-compass-181513'
@@ -222,14 +223,11 @@ def get_alerts() -> list[dict]:
     return query(sql)
 
 
-def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float = 1.0) -> dict:
-    """Time-aware ride score for a route given a start time.
+def _sql_literal(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
 
-    Computes when the rider reaches each of the 5 route segments based on
-    predicted speed, looks up weather at each arrival, scores each segment,
-    and returns a weighted overall score with per-segment breakdown.
-    """
-    # Fetch route info: distance, predicted speed, and coordinates for bearing
+
+def _get_route_for_score(route_id: str) -> dict | None:
     route_sql = f"""
     SELECT
         r.route_key,
@@ -240,12 +238,30 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
     FROM `{PROJECT_ID}.{DATASET}.routes_features` r
     LEFT JOIN `{PROJECT_ID}.{DATASET}.route_predicted_speed` ps
       ON ps.route_key = r.route_key
-    WHERE r.route_key = '{route_id}'
+    WHERE r.route_key = {_sql_literal(route_id)}
     """
     route_rows = query(route_sql)
-    if not route_rows:
+    return route_rows[0] if route_rows else None
+
+
+def get_ride_score(
+    route_id: str,
+    start_time: datetime,
+    speed_multiplier: float = 1.0,
+    *,
+    route: dict | None = None,
+    weather_rows: list[dict] | None = None,
+) -> dict:
+    """Time-aware ride score for a route given a start time.
+
+    Computes when the rider reaches each of the 5 route segments based on
+    predicted speed, looks up weather at each arrival, scores each segment,
+    and returns a weighted overall score with per-segment breakdown.
+    """
+    if route is None:
+        route = _get_route_for_score(route_id)
+    if route is None:
         return {'error': 'Route not found'}
-    route = route_rows[0]
 
     distance_km = route['distance_km']
     if distance_km is None:
@@ -254,28 +270,28 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
     effective_speed = base_speed * speed_multiplier
     total_hours = distance_km / effective_speed if effective_speed > 0 else 1.0
 
-    # Fetch all weather forecasts for this route (variable segments)
-    weather_sql = f"""
-    SELECT
-        segment_index,
-        location_lat,
-        location_lon,
-        forecast_time,
-        temp_c,
-        precip_prob,
-        precip_mm,
-        wind_kmh,
-        wind_direction,
-        gust_kmh,
-        weather_code,
-        is_day
-    FROM `{PROJECT_ID}.{DATASET}.stg_weather__hourly`
-    WHERE route_id = '{route_id}'
-      AND forecast_time >= TIMESTAMP('{start_time.isoformat()}')
-      AND forecast_time <= TIMESTAMP_ADD(TIMESTAMP('{start_time.isoformat()}'), INTERVAL {int(total_hours * 3600) + 7200} SECOND)
-    ORDER BY segment_index, forecast_time
-    """
-    weather_rows = query(weather_sql)
+    if weather_rows is None:
+        weather_sql = f"""
+        SELECT
+            segment_index,
+            location_lat,
+            location_lon,
+            forecast_time,
+            temp_c,
+            precip_prob,
+            precip_mm,
+            wind_kmh,
+            wind_direction,
+            gust_kmh,
+            weather_code,
+            is_day
+        FROM `{PROJECT_ID}.{DATASET}.stg_weather__hourly`
+        WHERE route_id = {_sql_literal(route_id)}
+          AND forecast_time >= TIMESTAMP('{start_time.isoformat()}')
+          AND forecast_time <= TIMESTAMP_ADD(TIMESTAMP('{start_time.isoformat()}'), INTERVAL {int(total_hours * 3600) + 7200} SECOND)
+        ORDER BY segment_index, forecast_time
+        """
+        weather_rows = query(weather_sql)
 
     # Group weather by segment
     weather_by_segment: dict[int, list[dict]] = {}
@@ -440,6 +456,218 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
         'overall_score': overall_score,
         'segments': segments,
     }
+
+
+_TREND_REQUIRED_FIELDS = (
+    'location_lat', 'location_lon', 'temp_c', 'precip_prob', 'precip_mm',
+    'wind_kmh', 'wind_direction', 'gust_kmh', 'weather_code', 'is_day',
+)
+
+
+def _as_utc(value) -> datetime:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if value.tzinfo is None:
+        raise ValueError('Timezone-aware datetime required')
+    return value.astimezone(timezone.utc)
+
+
+def _trend_coverage_error(rows, expected_segments, expected_forecast_times):
+    by_segment = {}
+    for row in rows:
+        by_segment.setdefault(row['segment_index'], []).append(row)
+    if set(by_segment) != set(expected_segments):
+        return 'segment coverage differs from the current route'
+
+    for segment, segment_rows in by_segment.items():
+        times = sorted({_as_utc(row['forecast_time']) for row in segment_rows})
+        if (
+            times != expected_forecast_times
+            or len(segment_rows) != len(expected_forecast_times)
+        ):
+            return f'segment {segment} has incomplete or duplicate forecast hours'
+
+    missing = sorted({
+        field
+        for row in rows
+        for field in _TREND_REQUIRED_FIELDS
+        if row.get(field) is None
+    })
+    if missing:
+        return f"missing required fields: {', '.join(missing)}"
+    return None
+
+
+@lru_cache(maxsize=128)
+def _get_score_trend_cached(
+    route_id: str,
+    start_time: str,
+    speed_multiplier: float,
+    days: int,
+    as_of: str,
+) -> dict:
+    start = _as_utc(start_time)
+    cutoff = _as_utc(as_of)
+    route = _get_route_for_score(route_id)
+    if route is None:
+        return {'error': 'Route not found'}
+    if route['distance_km'] is None:
+        return {'error': 'Route has no distance data'}
+
+    current = get_ride_score(
+        route_id,
+        start,
+        speed_multiplier,
+        route=route,
+    )
+    if 'error' in current:
+        return current
+
+    response = {
+        'route_id': route_id,
+        'start_time': start.isoformat(),
+        'as_of': cutoff.isoformat(),
+        'speed_multiplier': speed_multiplier,
+    }
+    expected_segments = {
+        segment['segment_index'] for segment in current['segments']
+    }
+    if not expected_segments:
+        return {
+            **response,
+            'coverage_status': 'unavailable',
+            'points': [],
+            'exclusions': [],
+        }
+
+    base_speed = route.get('predicted_speed_kmh') or 20.0
+    effective_speed = base_speed * speed_multiplier
+    total_hours = route['distance_km'] / effective_speed if effective_speed > 0 else 1.0
+    upper_seconds = int(total_hours * 3600) + 7200
+    history_start = cutoff - timedelta(days=days)
+    forecast_end = start + timedelta(seconds=upper_seconds)
+    first_forecast = start.replace(minute=0, second=0, microsecond=0)
+    if first_forecast < start:
+        first_forecast += timedelta(hours=1)
+    expected_forecast_times = []
+    forecast = first_forecast
+    while forecast <= forecast_end:
+        expected_forecast_times.append(forecast)
+        forecast += timedelta(hours=1)
+
+    history_sql = f"""
+    SELECT
+        route_id,
+        ingested_at,
+        segment_index,
+        location_lat,
+        location_lon,
+        forecast_time,
+        temp_c,
+        precip_prob,
+        precip_mm,
+        wind_kmh,
+        wind_direction,
+        gust_kmh,
+        weather_code,
+        is_day
+    FROM `{PROJECT_ID}.{DATASET}.raw_hourly_forecast`
+    WHERE route_id = {_sql_literal(route_id)}
+      AND forecast_time >= TIMESTAMP('{start.isoformat()}')
+      AND forecast_time <= TIMESTAMP_ADD(TIMESTAMP('{start.isoformat()}'), INTERVAL {upper_seconds} SECOND)
+      AND ingested_at >= TIMESTAMP('{history_start.isoformat()}')
+      AND ingested_at <= TIMESTAMP('{cutoff.isoformat()}')
+      AND segment_index IS NOT NULL
+    ORDER BY ingested_at, segment_index, forecast_time
+    """
+
+    grouped = {}
+    for row in query(history_sql):
+        if row.get('route_id') not in (None, route_id):
+            continue
+        ingested = _as_utc(row['ingested_at'])
+        forecast = _as_utc(row['forecast_time'])
+        if not history_start <= ingested <= cutoff:
+            continue
+        if not start <= forecast <= forecast_end:
+            continue
+        normalized = dict(row, ingested_at=ingested, forecast_time=forecast)
+        grouped.setdefault(ingested, []).append(normalized)
+
+    points = []
+    exclusions = []
+    for ingested in sorted(grouped):
+        vintage_rows = grouped[ingested]
+        reason = _trend_coverage_error(
+            vintage_rows,
+            expected_segments,
+            expected_forecast_times,
+        )
+        if reason:
+            exclusions.append({
+                'ingested_at': ingested.isoformat(),
+                'reason': reason,
+            })
+            continue
+        scored = get_ride_score(
+            route_id,
+            start,
+            speed_multiplier,
+            route=route,
+            weather_rows=vintage_rows,
+        )
+        if 'error' in scored:
+            return scored
+        points.append({
+            'ingested_at': ingested.isoformat(),
+            'overall_score': scored['overall_score'],
+            'segment_count': len(scored['segments']),
+        })
+
+    if exclusions:
+        coverage_status = 'partial'
+    elif points:
+        coverage_status = 'complete'
+    else:
+        coverage_status = 'empty'
+    return {
+        **response,
+        'coverage_status': coverage_status,
+        'points': points,
+        'exclusions': exclusions,
+    }
+
+
+def get_score_trend(
+    route_id: str,
+    start_time: datetime,
+    speed_multiplier: float = 1.0,
+    days: int = 7,
+    *,
+    as_of=None,
+) -> dict:
+    speed_multiplier = float(speed_multiplier)
+    days = int(days)
+    if not 0.5 <= speed_multiplier <= 2.0:
+        raise ValueError('speed_multiplier must be between 0.5 and 2.0')
+    if not 1 <= days <= 7:
+        raise ValueError('days must be between 1 and 7')
+
+    start = _as_utc(start_time)
+    current_time = _as_utc(as_of if as_of is not None else datetime.now(timezone.utc))
+    bucket = current_time.replace(
+        minute=(current_time.minute // 15) * 15,
+        second=0,
+        microsecond=0,
+    )
+    effective_as_of = min(bucket, start)
+    return _get_score_trend_cached(
+        route_id,
+        start.isoformat(),
+        speed_multiplier,
+        days,
+        effective_as_of.isoformat(),
+    )
 
 
 def get_route_detail(route_id: str) -> dict:

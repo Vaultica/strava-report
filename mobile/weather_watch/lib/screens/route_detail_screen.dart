@@ -16,6 +16,7 @@ import '../api_client.dart';
 import '../widgets/score_badge.dart';
 import '../widgets/source_icon.dart';
 import '../widgets/segment_conditions_chart.dart';
+import '../widgets/score_trend_chart.dart';
 
 class RouteDetailScreen extends StatefulWidget {
   final WeatherWindow? window;
@@ -38,6 +39,11 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
   RideScore? _rideScore;
   bool _loadingScore = false;
   String? _scoreError;
+
+  ScoreTrend? _scoreTrend;
+  bool _loadingScoreTrend = false;
+  String? _scoreTrendError;
+  int _scoreTrendRequest = 0;
 
   String? _conditionsSummary;
   Timer? _summaryDebounce;
@@ -90,6 +96,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
 
   @override
   void dispose() {
+    _scoreTrendRequest++;
     _summaryDebounce?.cancel();
     _mapController.dispose();
     super.dispose();
@@ -111,6 +118,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     _fetchRideScore();
     _fetchConditionsSummary();
     _fetchRouteDetail();
+    if (_bookmark != null) _fetchScoreTrend();
   }
 
   List<Bookmark> _readBookmarks(SharedPreferences prefs) {
@@ -132,7 +140,13 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     if (_bookmark != null) {
       await prefs.setString('bookmarks', jsonEncode(list.map((b) => b.toJson()).toList()));
       if (mounted) {
-        setState(() => _bookmark = null);
+        _scoreTrendRequest++;
+        setState(() {
+          _bookmark = null;
+          _scoreTrend = null;
+          _loadingScoreTrend = false;
+          _scoreTrendError = null;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Bookmark removed')),
         );
@@ -146,6 +160,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     await prefs.setString('bookmarks', jsonEncode(list.map((b) => b.toJson()).toList()));
     if (!mounted) return;
     setState(() => _bookmark = bookmark);
+    _fetchScoreTrend();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('Pinned to hero · ${bookmarkLabel(picked)}')),
     );
@@ -197,6 +212,72 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
         });
       }
     }
+  }
+
+  Future<void> _fetchScoreTrend() async {
+    final request = ++_scoreTrendRequest;
+    final api = _api;
+    final routeId = widget.route?.routeId;
+    final startTime = _startTime;
+    final speedMultiplier = _speedMultiplier;
+    if (!mounted) return;
+    if (api == null || routeId == null || _bookmark == null) {
+      setState(() {
+        _scoreTrend = null;
+        _loadingScoreTrend = false;
+        _scoreTrendError = null;
+      });
+      return;
+    }
+    setState(() {
+      _scoreTrend = null;
+      _loadingScoreTrend = true;
+      _scoreTrendError = null;
+    });
+    try {
+      final trend = await api.getScoreTrend(
+        routeId,
+        startTime: startTime,
+        speedMultiplier: speedMultiplier,
+      );
+      if (_scoreTrendRequestIsCurrent(
+        request,
+        routeId,
+        startTime,
+        speedMultiplier,
+      )) {
+        setState(() {
+          _scoreTrend = trend;
+          _loadingScoreTrend = false;
+        });
+      }
+    } catch (e) {
+      if (_scoreTrendRequestIsCurrent(
+        request,
+        routeId,
+        startTime,
+        speedMultiplier,
+      )) {
+        setState(() {
+          _scoreTrendError = e.toString();
+          _loadingScoreTrend = false;
+        });
+      }
+    }
+  }
+
+  bool _scoreTrendRequestIsCurrent(
+    int request,
+    String routeId,
+    DateTime startTime,
+    double speedMultiplier,
+  ) {
+    return mounted &&
+        request == _scoreTrendRequest &&
+        widget.route?.routeId == routeId &&
+        _bookmark?.routeId == routeId &&
+        _startTime == startTime &&
+        _speedMultiplier == speedMultiplier;
   }
 
   Future<void> _fetchRouteDetail() async {
@@ -254,6 +335,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     });
     _fetchRideScore();
     _fetchConditionsSummary();
+    _fetchScoreTrend();
   }
 
   Future<DateTime?> _pickDateTime(DateTime initial) async {
@@ -279,6 +361,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     setState(() => _startTime = picked);
     _fetchRideScore();
     _fetchConditionsSummary();
+    _fetchScoreTrend();
   }
 
   @override
@@ -492,6 +575,15 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                 padding: EdgeInsets.all(32),
                 child: Text('No route data available'),
               ),
+            ),
+          ],
+
+          if (route != null && _bookmark != null) ...[
+            const SizedBox(height: 16),
+            ScoreTrendChart(
+              trend: _scoreTrend,
+              isLoading: _loadingScoreTrend,
+              error: _scoreTrendError,
             ),
           ],
 

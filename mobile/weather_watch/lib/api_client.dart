@@ -104,6 +104,24 @@ class ApiClient {
     return RideScore.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
   }
 
+  Future<ScoreTrend> getScoreTrend(
+    String routeId, {
+    required DateTime startTime,
+    double speedMultiplier = 1.0,
+    int days = 7,
+  }) async {
+    final uri = Uri.parse('$baseUrl/routes/$routeId/score-trend').replace(
+      queryParameters: {
+        'start_time': startTime.toUtc().toIso8601String(),
+        'speed_multiplier': speedMultiplier.toString(),
+        'days': days.toString(),
+      },
+    );
+    final resp = await http.get(uri, headers: _headers);
+    if (resp.statusCode != 200) throw Exception('Failed: ${resp.body}');
+    return ScoreTrend.fromJson(jsonDecode(resp.body) as Map<String, dynamic>);
+  }
+
   Future<String?> getConditionsSummary(
     String routeId, {
     required DateTime startTime,
