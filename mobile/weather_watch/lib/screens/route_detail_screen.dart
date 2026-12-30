@@ -15,6 +15,7 @@ import '../models.dart';
 import '../api_client.dart';
 import '../widgets/score_badge.dart';
 import '../widgets/source_icon.dart';
+import '../widgets/segment_conditions_chart.dart';
 
 class RouteDetailScreen extends StatefulWidget {
   final WeatherWindow? window;
@@ -441,6 +442,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               ),
               const SizedBox(height: 8),
               ..._rideScore!.segments.map((seg) => _segmentRow(seg)),
+              const SizedBox(height: 8),
+              SegmentConditionsChart(segments: _rideScore!.segments),
             ],
           ],
 

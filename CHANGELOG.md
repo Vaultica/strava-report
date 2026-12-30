@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added — Route conditions chart (Issue #74)
+
+**Date:** 2026-12-30
+
+- Line chart below segment conditions with temperature, wind and rain-probability chips
+- Elapsed-time axis with local-time labels, raw units and missing-data states
+
 ### Added — Weather Window Watch (Phase 1)
 
 **Date:** 2026-12-22
