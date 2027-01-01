@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added — Pull request CI (Issue #127)
+
+- Run weather API and Flutter checks on every pull request.
+
 ### Fixed — GPX export deployment (Issue #128)
 
 - Restore the PR #126 API deployment with the dedicated prod/QA runtime service-account grants and update the deploy runbook.
