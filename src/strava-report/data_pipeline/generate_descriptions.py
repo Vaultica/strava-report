@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Generate LLM route descriptions for routes with empty descriptions (#77).
+
+Reads routes from routes_features (QA dataset by default: repo guardrails
+prohibit experimental writes to prod strava.*), enriches each with corridor
+features from strava_osm.osm_points (US multi-region; route geometry passed
+as a WKT parameter, same pattern as debug_route_surface_bq.py), prompts
+Mistral few-shot with the owner's example style, and writes back only where
+the description is still empty (generate-once caching).
+
+Guardrails: --limit cost cap, thin-metadata fallback template (never invents
+places), JSONL provenance log for later owner-approved prod promotion.
+
+Run from data_pipeline/:
+    python generate_descriptions.py --limit 5             # sample into QA
+    python generate_descriptions.py --limit 5 --dry-run   # prompts only
+    python generate_descriptions.py --regenerate          # re-run logged routes
+"""
+
+import argparse
+import json
+import math
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+from google.cloud import bigquery, secretmanager
+
+from strava_auth import PROJECT_ID
+from surface_enrichment import haversine_m
+
+ROUTES_DATASET = os.environ.get('ROUTES_DATASET', 'strava_qa')
+ROUTES_TABLE = f'{PROJECT_ID}.{ROUTES_DATASET}.routes_features'
+OSM_POINTS_TABLE = f'{PROJECT_ID}.strava_osm.osm_points'
+EXTRACT_LOCATION = 'US'  # osm_points lives in the US multi-region
+CORRIDOR_BUFFER_M = 1000
+LOOP_THRESHOLD_M = 200
+MAX_WKT_POINTS = 1000
+MODEL = os.environ.get('MISTRAL_MODEL', 'mistral-medium-latest')
+TEMPERATURE = float(os.environ.get('MISTRAL_TEMPERATURE', '0.4'))
+MISTRAL_URL = 'https://api.mistral.ai/v1/chat/completions'
+DESCRIPTION_CATEGORIES = ('town', 'col', 'viewpoint', 'lake', 'park')
+MAX_NAMES_PER_CATEGORY = 8
+LOG_PATH = (Path(__file__).resolve().parents[3] / 'logs'
+            / 'generated_descriptions.jsonl')
+
+# Owner's target style, verbatim from #77 — few-shot examples for the prompt.
+STYLE_EXAMPLES = [
+    'A gorgeous scenic road loop out of Voiron climbing to the turquoise '
+    'waters of Lake Paladru with high balcony views.',
+    'A punchy workout linking three unique cols in the western folds of the '
+    'Chartreuse mountains. Includes Col des milles martyrs.',
+    'An incredible balcony loop along the vertical cliffs of the northern '
+    'Vercors, looking out at the Isère Valley.',
+    'A gorgeous, cycle-friendly, scenic road & path route from Beckenham '
+    '(BR3 3AZ) to Reading University, with a stop in historic Windsor. '
+    'Routes via Richmond Park, Bushy Park, the Thames Path, and Windsor '
+    'Great Park, prioritizing safe cycleways.',
+]
+
+# shortcut: full osm_points scan per route (no cell prefilter) — ~0.1 GB per
+# route, pennies at batch scale; add a cell IN (...) prefilter if this grows.
+CORRIDOR_SQL = """
+SELECT category, name, ST_Y(geog) AS lat, ST_X(geog) AS lng
+FROM `{osm_table}`
+WHERE ST_DWITHIN(geog, ST_GEOGFROMTEXT(@route_wkt), @buffer_m)
+  AND category IN ({categories})
+"""
+
+
+def hilly_class(elevation_gain, distance_km):
+  """Gain-per-km buckets; heuristic thresholds, tune against samples."""
+  if not distance_km or distance_km <= 0:
+    return None
+  ratio = (elevation_gain or 0) / distance_km
+  if ratio < 5:
+    return 'flat'
+  if ratio < 15:
+    return 'rolling'
+  if ratio < 30:
+    return 'hilly'
+  return 'mountainous'
+
+
+def is_loop(coords):
+  """coords: [[lat, lng], ...]; loop when start and end are close."""
+  if len(coords) < 2:
+    return False
+  return haversine_m(tuple(coords[0]), tuple(coords[-1])) <= LOOP_THRESHOLD_M
+
+
+def route_wkt(coords):
+  """LINESTRING WKT from [[lat, lng], ...], sampled to MAX_WKT_POINTS."""
+  step = max(1, len(coords) // MAX_WKT_POINTS)
+  pts = ', '.join(f'{lng} {lat}' for lat, lng in coords[::step])
+  return f'LINESTRING({pts})'
+
+
+def _to_xy(lat, lng, ref_lat):
+  """Equirectangular approximation to local meters (fine for ordering)."""
+  return (lng * 111320 * math.cos(math.radians(ref_lat)), lat * 110540)
+
+
+def order_by_progress(coords, pois):
+  """Annotate POIs with progress_m along the route polyline and sort by it.
+
+  Projects each POI onto the nearest segment (equirectangular local frame);
+  BigQuery has no locate-point-along-line function, so this runs in Python.
+  """
+  if len(coords) < 2:
+    return list(pois)
+  ref_lat = sum(c[0] for c in coords) / len(coords)
+  xy = [_to_xy(c[0], c[1], ref_lat) for c in coords]
+  cum = [0.0]
+  for i in range(1, len(xy)):
+    cum.append(cum[-1] + math.hypot(xy[i][0] - xy[i - 1][0],
+                                    xy[i][1] - xy[i - 1][1]))
+  ordered = []
+  for poi in pois:
+    px, py = _to_xy(poi['lat'], poi['lng'], ref_lat)
+    best_d2, best_progress = None, None
+    for i in range(len(xy) - 1):
+      ax, ay = xy[i]
+      dx, dy = xy[i + 1][0] - ax, xy[i + 1][1] - ay
+      seg_len2 = dx * dx + dy * dy
+      t = 0.0 if seg_len2 == 0 else max(
+          0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len2))
+      d2 = (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2
+      if best_d2 is None or d2 < best_d2:
+        best_d2 = d2
+        best_progress = cum[i] + t * math.sqrt(seg_len2)
+    annotated = dict(poi)
+    annotated['progress_m'] = round(best_progress) if best_progress else None
+    ordered.append(annotated)
+  return sorted(ordered,
+                key=lambda p: (p['progress_m'] is None, p['progress_m']))
+
+
+def build_messages(route, hilly, loop, features):
+  """Few-shot system prompt (owner's examples) + structured route metadata."""
+  examples = '\n'.join(f'- {e}' for e in STYLE_EXAMPLES)
+  system = (
+      'You write short, evocative descriptions for cycling routes, in the '
+      'style of these examples:\n' + examples + '\n\n'
+      'Rules:\n'
+      '- 1-2 sentences, maximum 40 words.\n'
+      '- Only name places that appear in the route data provided. Never '
+      'invent towns, cols, lakes or landmarks.\n'
+      '- When cols or lakes are provided, name them: they are the route '
+      'highlights. Use viewpoints only if notable.\n'
+      '- Never add attributes not present in the data (coastal, historic, '
+      'medieval, quiet, scenic) unless evident from the provided names.\n'
+      '- Evocative but factual: terrain, ride character, named features.\n'
+      '- If few named features are provided, focus on terrain and ride '
+      'character instead of places.\n'
+      'Output only the description text, nothing else.')
+  lines = [f"Route: {route.get('name') or 'Unnamed route'}"]
+  if route.get('distance_km'):
+    lines.append(
+        f"Distance: {route['distance_km']:.0f} km with "
+        f"{route.get('elevation_gain') or 0:.0f} m of elevation gain "
+        f"({hilly or 'unknown'} terrain)")
+  else:
+    lines.append(f"Terrain: {hilly or 'unknown'}")
+  lines.append(
+      f"Shape: {'loop' if loop else 'point-to-point'}, starting in "
+      f"{route.get('city') or 'unknown'}, {route.get('country') or ''}")
+  surface = (route.get('surface_class') or 'unknown').replace('_', ' ')
+  lines.append(f"Surface: {surface}")
+  for category, label in (('town', 'Towns and villages along the route, '
+                                    'in order'),
+                          ('col', 'Named cols (mountain passes)'),
+                          ('viewpoint', 'Named viewpoints'),
+                          ('lake', 'Named lakes'),
+                          ('park', 'Named parks')):
+    names = [f['name'] for f in features.get(category, []) if f.get('name')]
+    shown = names[:MAX_NAMES_PER_CATEGORY]
+    suffix = (f' (+{len(names) - len(shown)} more)'
+              if len(names) > len(shown) else '')
+    lines.append(f"{label}: {', '.join(shown)}{suffix}"
+                 if shown else f"{label}: none recorded")
+  return [
+      {'role': 'system', 'content': system},
+      {'role': 'user', 'content': '\n'.join(lines) + '\n\nWrite the description.'},
+  ]
+
+
+def fallback_description(route, hilly, loop):
+  """Template from existing data only — used when no named features exist."""
+  shape = 'loop' if loop else 'point-to-point ride'
+  distance = route.get('distance_km')
+  text = (f"A {distance:.0f} km {shape}" if distance else f"A {shape}")
+  text += f" from {route.get('city') or 'the start town'}"
+  if hilly and route.get('elevation_gain'):
+    text += (f" with {route['elevation_gain']:.0f} m of climbing "
+             f"({hilly} terrain)")
+  if route.get('surface_class'):
+    text += f", mostly {route['surface_class'].replace('_', ' ')}"
+  return text + '.'
+
+
+def clean_features(pois):
+  """Drop noise POIs before prompting (building-floor viewpoint nodes)."""
+  return [p for p in pois
+          if not (p['category'] == 'viewpoint'
+                  and 'floor' in (p.get('name') or '').lower())]
+
+
+def logged_route_keys(path=LOG_PATH):
+  """Route keys we previously generated — the only safe regenerate set."""
+  keys = set()
+  if path.exists():
+    for line in path.read_text().splitlines():
+      if line.strip():
+        keys.add(json.loads(line)['route_key'])
+  return keys
+
+
+def load_mistral_key():
+  """The mistral-api-key secret payload is the raw key string, not JSON."""
+  client = secretmanager.SecretManagerServiceClient()
+  name = f'projects/{PROJECT_ID}/secrets/mistral-api-key/versions/latest'
+  response = client.access_secret_version(request={'name': name})
+  return response.payload.data.decode('UTF-8').strip()
+
+
+def ask_mistral(messages, api_key):
+  response = requests.post(
+      MISTRAL_URL,
+      headers={'Authorization': f'Bearer {api_key}'},
+      json={'model': MODEL, 'messages': messages,
+            'temperature': TEMPERATURE, 'max_tokens': 150},
+      timeout=60)
+  response.raise_for_status()
+  return response.json()['choices'][0]['message']['content'].strip()
+
+
+def fetch_corridor_features(client, wkt):
+  job = client.query(
+      CORRIDOR_SQL.format(
+          osm_table=OSM_POINTS_TABLE,
+          categories=', '.join(f"'{c}'" for c in DESCRIPTION_CATEGORIES)),
+      location=EXTRACT_LOCATION,
+      job_config=bigquery.QueryJobConfig(query_parameters=[
+          bigquery.ScalarQueryParameter('route_wkt', 'STRING', wkt),
+          bigquery.ScalarQueryParameter('buffer_m', 'INT64',
+                                        CORRIDOR_BUFFER_M),
+      ]))
+  return [dict(row) for row in job.result()]
+
+
+def main():
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument('--limit', type=int, default=5,
+                      help='Max routes to process (default: %(default)s)')
+  parser.add_argument('--route-key', default=None,
+                      help='Process a single route instead of sampling')
+  parser.add_argument('--dry-run', action='store_true',
+                      help='Print prompts without calling Mistral or writing')
+  parser.add_argument('--regenerate', action='store_true',
+                      help='Re-run only routes in the provenance log (never '
+                           'overwrites source descriptions)')
+  args = parser.parse_args()
+
+  client = bigquery.Client(project=PROJECT_ID)
+  params = [bigquery.ScalarQueryParameter('limit', 'INT64', args.limit)]
+  if args.regenerate:
+    keys = logged_route_keys()
+    if not keys:
+      raise SystemExit('No logged generations found — nothing to regenerate')
+    where = 'route_key IN UNNEST(@logged_keys) AND coords_json IS NOT NULL'
+    params.append(bigquery.ArrayQueryParameter('logged_keys', 'STRING',
+                                               sorted(keys)))
+  else:
+    where = ("(description IS NULL OR description = '') "
+             "AND coords_json IS NOT NULL")
+  if args.route_key:
+    where += ' AND route_key = @route_key'
+    params.append(bigquery.ScalarQueryParameter('route_key', 'STRING',
+                                                args.route_key))
+  select = f"""
+    SELECT route_key, name, description, distance_km, elevation_gain,
+           coords_json, city, country, surface_class
+    FROM `{ROUTES_TABLE}`
+    WHERE {where}
+    ORDER BY RAND()
+    LIMIT @limit
+  """
+  routes = [dict(row) for row in client.query(
+      select, job_config=bigquery.QueryJobConfig(query_parameters=params)
+  ).result()]
+  if not routes:
+    raise SystemExit('No routes with empty descriptions found')
+  print(f'{len(routes)} candidate routes from {ROUTES_TABLE}')
+
+  api_key = None if args.dry_run else load_mistral_key()
+  LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+  for route in routes:
+    coords = json.loads(route['coords_json'])
+    hilly = hilly_class(route['elevation_gain'], route['distance_km'])
+    loop = is_loop(coords)
+    pois = clean_features(fetch_corridor_features(client, route_wkt(coords)))
+    features = {}
+    for category in DESCRIPTION_CATEGORIES:
+      category_pois = [p for p in pois if p['category'] == category]
+      features[category] = (order_by_progress(coords, category_pois)
+                            if category == 'town' else category_pois)
+
+    named = [f for cat in features.values() for f in cat if f.get('name')]
+    if not named:
+      description = fallback_description(route, hilly, loop)
+      model = 'fallback'
+    elif args.dry_run:
+      description = None
+      model = MODEL
+    else:
+      description = ask_mistral(
+          build_messages(route, hilly, loop, features), api_key)
+      model = MODEL
+
+    print(f"\n--- {route['name']} ({route['route_key']})")
+    print(f"    hilly={hilly} loop={loop} "
+          f"features={ {c: len(v) for c, v in features.items()} }")
+    if args.dry_run and named:
+      for message in build_messages(route, hilly, loop, features):
+        print(message['content'][:600])
+    else:
+      print(f"    [{model}] {description}")
+
+    if args.dry_run:
+      continue
+    # Regenerate only ever selects logged route keys, so dropping the
+    # empty-description guard here cannot touch source descriptions.
+    guard = '' if args.regenerate else \
+        "AND (description IS NULL OR description = '')"
+    client.query(
+        f"UPDATE `{ROUTES_TABLE}` SET description = @description "
+        f"WHERE route_key = @route_key {guard}",
+        job_config=bigquery.QueryJobConfig(query_parameters=[
+            bigquery.ScalarQueryParameter('description', 'STRING',
+                                          description),
+            bigquery.ScalarQueryParameter('route_key', 'STRING',
+                                          route['route_key']),
+        ])).result()
+    with open(LOG_PATH, 'a') as handle:
+      handle.write(json.dumps({
+          'route_key': route['route_key'], 'model': model,
+          'description': description,
+          'generated_at': datetime.now(timezone.utc).isoformat(),
+      }) + '\n')
+
+
+if __name__ == '__main__':
+  main()
