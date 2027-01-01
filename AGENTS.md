@@ -29,7 +29,59 @@ Take the first option that fully works:
 
 Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, the calibration real hardware needs, anything the user asked for.
 
-(Yes, this file also applies to agents working on the ponytail repo itself. Especially to them.)
+## Project memory
+
+Orientation for agents new to this repo. Details live in `CONTRIBUTING.md` (verification commands), `AGENT_WORKFLOW_GUARDRAILS.md` (autonomous-session safety), `VIBE_CODING_MANUAL.md` (delivery loop), `docs/devops-runbook.md` (GCP infra). `SECURITY-CONTEXT.md` is local-only (`.git/info/exclude`) — never commit it. Before committing non-trivial changes, spawn the `reviewer` subagent for a read-only diff audit.
+
+### Environments
+
+- GCP project `secret-compass-181513`, region `europe-west2`. BigQuery datasets: `strava` (prod), `strava_qa` (QA) — always target QA locally.
+- Weather API prod: `https://weather-api-759946514926.europe-west2.run.app` — the Flutter app default (no flag).
+- Weather API QA: `https://weather-api-qa-759946514926.europe-west2.run.app` — build/run with `--dart-define=API_ENV=qa`.
+- `--dart-define=USE_MOCK=true` selects mock mode: no ride-score or segment data, so charts never render.
+- API auth: `X-API-Key` header; the key is Secret Manager secret `weather-api-key`, also in the macOS Keychain as `strava-report/weather-api-key`. Never print the key.
+
+### Project map
+
+- `src/strava-report/` — dbt models, data pipelines (`data_pipeline/`), dashboard; Cloud Build configs and Dockerfiles
+- `weather_api/` — FastAPI read API (`main.py`, `auth.py`, `db.py`, `summary.py`, `test_summary.py`)
+- `mobile/weather_watch/` — Flutter app "RideCast" (bundle `com.vaultica.weatherWatch`)
+- `scripts/` — ops scripts (`deploy.sh`, `qa_seed.sh`, `monitor.sql`)
+- `docs/` — devops runbook + feature specs; `CHANGELOG.md` — release history
+- Work items live in GitHub Issues (`gh issue list`); technical specs in `docs/spec-*.md`. No roadmap file exists.
+
+### Standard commands
+
+```bash
+# Flutter app
+cd mobile/weather_watch && flutter test && flutter analyze
+flutter run --release --dart-define=API_ENV=qa -d <device>   # QA backend
+flutter run --release -d <device>                            # prod backend
+
+# Weather API
+python -m py_compile weather_api/*.py && (cd weather_api && python test_summary.py)
+
+# dbt / pipelines (QA target only)
+cd src/strava-report && ../../.venv/bin/dbt test --target qa
+```
+
+### Deploys
+
+- Push to `main` auto-deploys via GitHub Actions with Workload Identity Federation (no stored GCP secrets); branch protection requires a PR.
+- `deploy-weather.yml` watches the weather pipeline files + `weather_api/**`; `deploy-strava.yml` watches the rest of `src/strava-report/**`. Changes under `mobile/**` or `docs/**` never auto-deploy.
+
+### Gated actions
+
+`main` is protected: never push to it directly — work on a branch, open a PR, and wait for review. `git push`, merges, deploys, and production data mutations require explicit user confirmation. See `AGENT_WORKFLOW_GUARDRAILS.md` for the full list.
+
+### Gotchas (learned the hard way)
+
+- iOS 14+: debug-mode Flutter apps cannot launch from the home screen — use `--release` for on-device testing.
+- Wireless iOS debugging is flaky (blank screens, install timeouts) — prefer a wired USB connection or release mode.
+- "Build succeeded but the expected app at build/ios/iphoneos/Runner.app not found" → `flutter clean`, then rebuild.
+- Free/personal Apple developer team provisioning profiles expire after 7 days — the app stops launching until re-signed from the Mac.
+- If two Apple teams are configured, pick one in Xcode Signing & Capabilities — flipping teams revokes the other team's profiles ("app Is No Longer Available").
+- "Untrusted Developer" dialog on iOS → Settings > General > VPN & Device Management > trust the developer certificate.
 
 ## Follow-ups
 

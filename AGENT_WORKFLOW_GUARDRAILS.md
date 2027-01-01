@@ -6,7 +6,7 @@ Operational constitution for running single or parallel coding agents in spec-dr
 
 ## 1. Core Execution Rules for Autonomous / Non-Interactive Sessions
 
-1. **Spec-Driven Entry:** Every coding session must bind to an explicit feature or ticket defined in `CHANGELOG.md` or the project roadmap.
+1. **Spec-Driven Entry:** Every coding session must bind to an explicit GitHub issue or a spec in `docs/spec-*.md`.
 2. **Hard Command Prohibitions (Never Execute Unattended):**
    - **Live Deployments:** `gcloud run deploy`, `gcloud run jobs update`, `gcloud scheduler jobs ...` (use GHA workflows instead)
    - **Remote Git Mutations:** `git push`, `git push --force`, branch deletion on `origin`
@@ -62,5 +62,5 @@ To prevent parallel test runs or pipeline jobs from corrupting production BigQue
 ## 5. Session Closure Audit
 
 1. **Mandatory Checklist Reconciliation:**
-   - During session closure, agents **MUST** audit `CHANGELOG.md` and recent git commits against the project roadmap.
+   - During session closure, agents **MUST** audit `CHANGELOG.md` and recent git commits against the GitHub issue backlog (`gh issue list`).
    - Every feature completed during the session must have its corresponding entry added to `CHANGELOG.md` before commit and push.
