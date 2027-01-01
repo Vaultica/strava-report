@@ -442,6 +442,21 @@ def get_ride_score(route_id: str, start_time: datetime, speed_multiplier: float 
     }
 
 
+def get_route_row(route_id: str) -> dict | None:
+    """Fetch the stored geometry before sampling for the map or exporting GPX."""
+    sql = f"""
+    SELECT route_key, name, description, coords_json, elevations_json
+    FROM `{PROJECT_ID}.{DATASET}.routes_features`
+    WHERE route_key = @route_id
+    LIMIT 1
+    """
+    config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ScalarQueryParameter('route_id', 'STRING', route_id),
+    ])
+    rows = get_client().query(sql, job_config=config).result()
+    return next((dict(row) for row in rows), None)
+
+
 def get_route_detail(route_id: str) -> dict:
     """Route detail with paired lat/lon/elevation points for map + profile chart.
 
@@ -449,20 +464,9 @@ def get_route_detail(route_id: str) -> dict:
     as the web dashboard: step = max(1, N // 150), sample coords at indexes
     0, step, 2*step, ... and zip with the stored elevations.
     """
-    sql = f"""
-    SELECT
-        route_key,
-        name,
-        description,
-        coords_json,
-        elevations_json
-    FROM `{PROJECT_ID}.{DATASET}.routes_features`
-    WHERE route_key = '{route_id}'
-    """
-    rows = query(sql)
-    if not rows:
+    row = get_route_row(route_id)
+    if row is None:
         return {'error': 'Route not found'}
-    row = rows[0]
 
     coords_json = row.get('coords_json')
     elevations_json = row.get('elevations_json')

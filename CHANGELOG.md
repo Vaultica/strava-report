@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added — Route GPX export (Issue #108)
+
+- Use **Export GPX** on the RideCast route screen to save the stored track and available elevations on iOS or Android.
+
 ### Added — Route conditions chart (Issue #74)
 
 **Date:** 2026-12-30

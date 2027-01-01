@@ -1,6 +1,7 @@
 // HTTP client for the weather-api Cloud Run service.
 
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'models.dart';
 
@@ -118,6 +119,16 @@ class ApiClient {
     final resp = await http.get(uri, headers: _headers);
     if (resp.statusCode != 200) throw Exception('Failed: ${resp.body}');
     return (jsonDecode(resp.body) as Map<String, dynamic>)['summary'] as String?;
+  }
+
+  Future<Uint8List> getRouteGpx(String routeId) async {
+    final uri = Uri.parse('$baseUrl/routes/${Uri.encodeComponent(routeId)}/gpx');
+    final resp = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 30));
+    if (resp.statusCode != 200 || resp.bodyBytes.isEmpty ||
+        resp.headers['content-type']?.split(';').first != 'application/gpx+xml') {
+      throw Exception('Route GPX unavailable');
+    }
+    return resp.bodyBytes;
   }
 
   Future<RouteDetail> getRouteDetail(String routeId) async {
