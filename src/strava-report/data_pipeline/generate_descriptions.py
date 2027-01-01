@@ -36,6 +36,7 @@ OSM_POINTS_TABLE = f'{PROJECT_ID}.strava_osm.osm_points'
 EXTRACT_LOCATION = 'US'  # osm_points lives in the US multi-region
 CORRIDOR_BUFFER_M = 1000
 COL_BUFFER_M = 150  # cols must be on the road, not merely nearby (#77 review)
+STOPS_BUFFER_M = 300  # cafes/water must be close enough to actually stop at
 LOOP_THRESHOLD_M = 200
 MAX_WKT_POINTS = 1000
 MODEL = os.environ.get('MISTRAL_MODEL', 'mistral-medium-latest')
@@ -43,8 +44,11 @@ TEMPERATURE = float(os.environ.get('MISTRAL_TEMPERATURE', '0.4'))
 MISTRAL_URL = 'https://api.mistral.ai/v1/chat/completions'
 # Viewpoints/parks dropped from prompts: OSM carries no notability signal,
 # they produced bird hides and balancing ponds (#77 batch review).
-DESCRIPTION_CATEGORIES = ('town', 'col', 'lake')
-MAX_NAMES_PER_CATEGORY = {'town': 4, 'col': 6, 'lake': 3}
+# Food/water re-added as "stops" with a tight on-route buffer and small caps.
+DESCRIPTION_CATEGORIES = ('town', 'col', 'lake', 'food', 'water')
+# None = no cap (every col climbed is named, per owner request).
+MAX_NAMES_PER_CATEGORY = {'town': 4, 'col': None, 'lake': 3,
+                          'food': 2, 'water': 1}
 LOG_PATH = (Path(__file__).resolve().parents[3] / 'logs'
             / 'generated_descriptions.jsonl')
 
@@ -147,6 +151,16 @@ def order_by_progress(coords, pois):
                 key=lambda p: (p['progress_m'] is None, p['progress_m']))
 
 
+def pick_evenly(items, cap):
+  """Evenly spaced subset (first..last) so capped lists span the whole
+  route instead of clustering at the start. None cap = keep all."""
+  if cap is None or len(items) <= cap:
+    return items
+  if cap == 1:
+    return [items[len(items) // 2]]
+  return [items[round(i * (len(items) - 1) / (cap - 1))] for i in range(cap)]
+
+
 def build_messages(route, hilly, loop, features):
   """Few-shot system prompt (owner's examples) + structured route metadata."""
   examples = '\n'.join(f'- {e}' for e in STYLE_EXAMPLES)
@@ -154,12 +168,14 @@ def build_messages(route, hilly, loop, features):
       'You write short, evocative descriptions for cycling routes, in the '
       'style of these examples:\n' + examples + '\n\n'
       'Rules:\n'
-      '- 1-2 sentences, maximum 40 words.\n'
+      '- 2-4 sentences, maximum 100 words.\n'
       '- Only name places that appear in the route data provided. Never '
-      'invent towns, cols, lakes or landmarks.\n'
-      '- When cols or lakes are provided, name them: they are the route '
-      'highlights.\n'
-      '- Name at most 3 places in total.\n'
+      'invent towns, cols, lakes, stops or landmarks.\n'
+      '- Name every col provided — cols are the route highlights. Name '
+      'lakes and stops (cafés, water points) when provided.\n'
+      '- Mention at most 3 towns.\n'
+      '- Structure: ride character and terrain first, then the cols '
+      'climbed, then stops and places along the way.\n'
       '- Do not repeat raw numbers from the data (distance, elevation '
       'gain) — interpret them instead.\n'
       '- Never add attributes not present in the data (coastal, historic, '
@@ -184,12 +200,15 @@ def build_messages(route, hilly, loop, features):
   for category, label in (('town', 'Towns and villages along the route, '
                                     'in order'),
                           ('col', 'Named cols the route actually climbs'),
-                          ('lake', 'Named lakes')):
+                          ('lake', 'Named lakes'),
+                          ('food', 'Cafés and food stops near the route, '
+                                   'in order'),
+                          ('water', 'Water refill points near the route')):
     names = [f['name'] for f in features.get(category, []) if f.get('name')]
     cap = MAX_NAMES_PER_CATEGORY[category]
-    shown = names[:cap]
+    shown = pick_evenly(names, cap)
     suffix = (f' (+{len(names) - len(shown)} more)'
-              if len(names) > len(shown) else '')
+              if cap is not None and len(names) > len(shown) else '')
     lines.append(f"{label}: {', '.join(shown)}{suffix}"
                  if shown else f"{label}: none recorded")
   return [
@@ -235,7 +254,7 @@ def ask_mistral(messages, api_key):
       MISTRAL_URL,
       headers={'Authorization': f'Bearer {api_key}'},
       json={'model': MODEL, 'messages': messages,
-            'temperature': TEMPERATURE, 'max_tokens': 150},
+            'temperature': TEMPERATURE, 'max_tokens': 300},
       timeout=60)
   response.raise_for_status()
   return response.json()['choices'][0]['message']['content'].strip()
@@ -319,8 +338,11 @@ def main():
       category_pois = [p for p in pois if p['category'] == category]
       if category == 'col':
         category_pois = within_buffer(category_pois, COL_BUFFER_M)
+      elif category in ('food', 'water'):
+        category_pois = within_buffer(category_pois, STOPS_BUFFER_M)
       features[category] = (order_by_progress(coords, category_pois)
-                            if category == 'town' else category_pois)
+                            if category in ('town', 'food')
+                            else category_pois)
 
     named = [f for cat in features.values() for f in cat if f.get('name')]
     if not named:

@@ -97,8 +97,9 @@ class TestBuildMessages(unittest.TestCase):
       self.assertIn(example[:40], system)
     self.assertIn('Never invent', system)
     self.assertIn('Never add attributes not present in the data', system)
-    self.assertIn('When cols or lakes are provided, name them', system)
-    self.assertIn('Name at most 3 places in total', system)
+    self.assertIn('Name every col provided', system)
+    self.assertIn('Mention at most 3 towns', system)
+    self.assertIn('maximum 100 words', system)
     self.assertIn('Do not repeat raw numbers', system)
     self.assertIn('Voiron, Paladru', user)
     self.assertIn('Col des milles martyrs', user)
@@ -126,14 +127,39 @@ class TestBuildMessages(unittest.TestCase):
     messages = g.build_messages(route, 'hilly', True, features)
     self.assertIn('Surface: mostly paved', messages[1]['content'])
 
-  def test_long_lists_capped(self):
+  def test_long_lists_evenly_spanned(self):
     features = {c: [] for c in g.DESCRIPTION_CATEGORIES}
     features['town'] = [{'name': f'Town{i}'} for i in range(12)]
     messages = g.build_messages(ROUTE, 'hilly', True, features)
     user = messages[1]['content']
-    self.assertIn('Town3', user)
-    self.assertNotIn('Town4', user)
+    self.assertIn('Town0', user)
+    self.assertIn('Town11', user)  # spans to the end, not just the start
+    self.assertNotIn('Town1,', user)
     self.assertIn('(+8 more)', user)
+
+  def test_pick_evenly_edge_cases(self):
+    items = list(range(10))
+    self.assertEqual(g.pick_evenly(items, None), items)
+    self.assertEqual(g.pick_evenly(items, 20), items)
+    self.assertEqual(g.pick_evenly(items, 1), [5])
+    self.assertEqual(g.pick_evenly(items, 2), [0, 9])
+
+  def test_cols_not_capped(self):
+    features = {c: [] for c in g.DESCRIPTION_CATEGORIES}
+    features['col'] = [{'name': f'Col{i}'} for i in range(12)]
+    messages = g.build_messages(ROUTE, 'hilly', True, features)
+    user = messages[1]['content']
+    self.assertIn('Col11', user)
+    self.assertNotIn('more)', user)
+
+  def test_stops_in_prompt(self):
+    features = {c: [] for c in g.DESCRIPTION_CATEGORIES}
+    features['food'] = [{'name': 'Cafe du Commerce'}]
+    features['water'] = [{'name': 'Fontaine de la Place'}]
+    messages = g.build_messages(ROUTE, 'hilly', True, features)
+    user = messages[1]['content']
+    self.assertIn('Cafe du Commerce', user)
+    self.assertIn('Fontaine de la Place', user)
 
   def test_viewpoints_and_parks_not_in_prompt(self):
     features = {c: [] for c in g.DESCRIPTION_CATEGORIES}
