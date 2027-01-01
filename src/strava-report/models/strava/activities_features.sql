@@ -1,4 +1,5 @@
-{{ config(materialized='incremental',
+{{ config(persist_docs={'relation': True},
+          materialized='incremental',
           unique_key='id',
           incremental_strategy='insert_overwrite',
           partition_by=
@@ -46,6 +47,11 @@ with raw_source as (
 
     start_date_local,
     map_polyline,
+    -- start/end coordinates stored as 'lat, lng' strings by the fetcher
+    safe_cast(split(trim(start_latlng), ',')[offset(0)] as float64) as start_lat,
+    safe_cast(split(trim(start_latlng), ',')[offset(1)] as float64) as start_lng,
+    safe_cast(split(trim(end_latlng), ',')[offset(0)] as float64) as end_lat,
+    safe_cast(split(trim(end_latlng), ',')[offset(1)] as float64) as end_lng,
     round(total_elevation_gain, 0) as total_elevation_gain,
     type,
     gear_id,
@@ -56,7 +62,8 @@ with raw_source as (
     photos_json,
     kudos_count,
     athlete_count,
-    description
+    description,
+    ingested_at
   from {{ source('strava', 'new_activities') }} activities
 
   -- Updated filter constraint
@@ -66,16 +73,23 @@ with raw_source as (
   )
 )
 
-, source_data as (
+, deduped as (
   select * from raw_source
 
   {% if is_incremental() %}
     where start_date >= datetime_sub(current_datetime(), interval {{ var('lookback_days', 30) }} day)
   {% endif %}
 
-  -- FIX 1: Deduplicate the source data explicitly on id just in case text strings vary
-  -- QUALIFY must come absolutely last in the filtering sequence
-  qualify row_number() over (partition by id order by start_date_local desc) = 1
+  -- The append-only pipeline re-fetches the last 30 activities every run, so
+  -- each activity has one row per nightly sync with an identical
+  -- start_date_local: order by ingested_at so the newest ingest deterministically
+  -- wins (rows pre-dating the column have NULL, which sorts last on DESC).
+  qualify row_number() over (partition by id order by ingested_at desc) = 1
+)
+
+, source_data as (
+  -- ingested_at is only the dedup tiebreaker; keep it out of the model schema
+  select * except (ingested_at) from deduped
 )
 
 , gear as (

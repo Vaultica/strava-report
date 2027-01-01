@@ -137,6 +137,76 @@ SURFACE_CLASS_LABELS = {
     "mostly_unpaved": "Mostly unpaved",
 }
 
+ANALYTICS_TARGET_KM = 12000
+
+COMMUTE_NAME_SQL = (
+    "LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' "
+    "AND LOWER(name) NOT LIKE '%to work%'"
+)
+# Heuristic for unnamed commutes: Ride < 25 km on a weekday started in peak
+# hours (06:00-10:59 or 16:00-20:59 UTC) that starts or ends within 5 km of
+# home (Beckenham) or work (central London). No coords -> keep.
+_COMMUTE_HOME = (51.4098, -0.0254)   # Beckenham
+_COMMUTE_WORK = (51.5293, -0.0929)   # central London
+
+
+def _commute_anchor_sql(lat, lng):
+  return ("(ST_DISTANCE(ST_GEOGPOINT(start_lng, start_lat), ST_GEOGPOINT({lng}, {lat})) <= 5000 "
+          "OR ST_DISTANCE(ST_GEOGPOINT(end_lng, end_lat), ST_GEOGPOINT({lng}, {lat})) <= 5000)"
+          ).format(lat=lat, lng=lng)
+
+
+_COMMUTE_ANCHORS_SQL = " OR ".join(
+    _commute_anchor_sql(lat, lng) for lat, lng in (_COMMUTE_HOME, _COMMUTE_WORK)
+)
+COMMUTE_HEURISTIC_SQL = (
+    "NOT (type = 'Ride' AND distance_km < 25 "
+    "AND EXTRACT(DAYOFWEEK FROM start_date) BETWEEN 2 AND 6 "
+    "AND (EXTRACT(HOUR FROM start_date) BETWEEN 6 AND 10 "
+    "OR EXTRACT(HOUR FROM start_date) BETWEEN 16 AND 20) "
+    f"AND COALESCE({_COMMUTE_ANCHORS_SQL}, FALSE))"
+)
+
+
+def build_heatmap_weeks(daily, start_day, end_day, palette):
+    """Week rows (Monday-first) covering start_day..end_day for the calendar view.
+
+    `daily` maps date string -> {"km": total, "color": hex, "rides": [(type, km), ...]}.
+    Active days get a dot sized by distance (8-26 px over 0-200 km) coloured by
+    the day's dominant activity type (same palette as the chart legend); rest
+    days a small faint dot.
+    """
+    weeks = []
+    day = start_day - timedelta(days=start_day.weekday())
+    while day <= end_day:
+        week = []
+        for _ in range(7):
+            info = daily.get(day.isoformat())
+            if info and info["km"] > 0:
+                size = round(8 + min(info["km"], 200) * 18.0 / 200, 1)  # 8-26 px over 0-200 km
+                rides = ", ".join(f"{t}: {km:.1f} km" for t, km in info["rides"])
+                title = f"{day.strftime('%a %d %b')}: {info['km']:.1f} km — {rides}"
+                week.append({
+                    "date": day.isoformat(),
+                    "km": round(info["km"], 1),
+                    "size": size,
+                    "color": info["color"],
+                    "title": title,
+                    "week_label": day.strftime('%d %b') if len(week) == 0 else "",
+                })
+            else:
+                week.append({
+                    "date": day.isoformat(),
+                    "km": 0,
+                    "size": 5,
+                    "color": "",
+                    "title": day.strftime('%a %d %b'),
+                    "week_label": day.strftime('%d %b') if len(week) == 0 else "",
+                })
+            day += timedelta(days=1)
+        weeks.append(week)
+    return weeks
+
 
 def compact_surfaces(surfaces_json):
     """Compact Komoot per-segment surfaces for the client payload.
@@ -201,26 +271,15 @@ HTML_TEMPLATE = """
                 <h1 class="text-2xl font-bold tracking-tight text-orange-500">Stravia</h1>
                 <nav class="flex gap-2">
                     <a href="/" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Dashboard</a>
+                    <a href="/analytics" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Analytics</a>
                     <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Routes</a>
                 </nav>
             </div>
             <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2 rounded-lg border border-gray-700 transition">Reset Filters</a>
         </header>
 
-        <!-- Metrics Tile -->
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-            <div class="bg-gray-800 p-5 rounded-xl border border-gray-700 shadow">
-                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Total Kilometers</p>
-                <p class="text-3xl font-extrabold mt-1 text-white">{{ "%.1f"|format(total_distance) }} km</p>
-            </div>
-            <div class="bg-gray-800 p-5 rounded-xl border border-gray-700 shadow">
-                <p class="text-xs font-medium uppercase tracking-wider text-gray-400">Activities Count</p>
-                <p class="text-3xl font-extrabold mt-1 text-white">{{ total_activities }}</p>
-            </div>
-        </div>
-
         <!-- Filters Form -->
-        <form method="GET" action="/" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+        <form method="GET" action="/" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-4 items-end">
             <div>
                 <label class="block text-xs font-medium text-gray-400 mb-1">Bike</label>
                 <select name="bike" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
@@ -243,6 +302,7 @@ HTML_TEMPLATE = """
                 <label class="block text-xs font-medium text-gray-400 mb-1">Date Range</label>
                 <select name="date_range" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
                     <option value="this_month" {% if selected_date_range == 'this_month' %}selected{% endif %}>This Month</option>
+                    <option value="last_7" {% if selected_date_range == 'last_7' %}selected{% endif %}>Last 7 Days</option>
                     <option value="last_30" {% if selected_date_range == 'last_30' %}selected{% endif %}>Last 30 Days</option>
                     <option value="this_year" {% if selected_date_range == 'this_year' %}selected{% endif %}>This Year</option>
                     <option value="all" {% if selected_date_range == 'all' %}selected{% endif %}>All Time</option>
@@ -254,29 +314,24 @@ HTML_TEMPLATE = """
                        oninput="document.getElementById('distVal').innerText=this.value"
                        class="w-full accent-orange-500 bg-gray-900 cursor-pointer">
             </div>
-            <div class="flex items-center gap-2 pb-1">
+            <div class="flex items-center gap-2">
                 <input type="checkbox" name="exclude_commutes" id="exclude_commutes" {% if exclude_commutes %}checked{% endif %}
                        class="w-4 h-4 accent-orange-500 bg-gray-900 border-gray-700 rounded cursor-pointer">
                 <label for="exclude_commutes" class="text-xs font-medium text-gray-300 cursor-pointer">Exclude Commutes</label>
             </div>
-            <div class="sm:col-span-2 lg:col-span-5 flex gap-2">
+            <div>
                 <button type="submit" class="w-full bg-orange-600 hover:bg-orange-500 text-white font-medium py-2 px-4 rounded-lg text-sm transition">Apply Filter</button>
             </div>
         </form>
 
-        <!-- Distance Chart Section -->
-        <div class="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow mb-6">
-            <h2 class="text-xl font-semibold mb-4 text-gray-200">Distance Chart ({{ chart_mode | capitalize }})</h2>
-            <div class="relative h-72">
-                <canvas id="stravaChart"></canvas>
-            </div>
-        </div>
-
         <!-- Activity List Container -->
         <div class="bg-gray-800 rounded-xl border border-gray-700 overflow-hidden shadow mb-6">
-            <!-- Header Toolbar (Search Box) -->
+            <!-- Header Toolbar (Totals + Search Box) -->
             <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-900/40">
-                <h3 class="font-semibold text-gray-200">Activities</h3>
+                <div class="flex items-center gap-3">
+                    <h3 class="font-semibold text-gray-200">Activities</h3>
+                    <span class="text-sm text-gray-400">{{ total_activities }} activities · {{ "%.1f"|format(total_distance) }} km</span>
+                </div>
                 <div class="w-72">
                     <input type="text" id="tableSearch" placeholder="Search ride name..."
                            class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-orange-500"
@@ -412,27 +467,6 @@ HTML_TEMPLATE = """
     </div>
 
     <script>
-        const chartData = {{ chart_data | tojson }};
-        const ctx = document.getElementById('stravaChart').getContext('2d');
-        new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: chartData.labels,
-                datasets: chartData.datasets
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: { display: chartData.datasets.length > 1, labels: { color: '#9ca3af' } }
-                },
-                scales: {
-                    x: { stacked: true, grid: { color: '#374151' }, ticks: { color: '#9ca3af' } },
-                    y: { stacked: true, grid: { color: '#374151' }, ticks: { color: '#9ca3af' } }
-                }
-            }
-        });
-
         function filterTable() {
             let filter = document.getElementById('tableSearch').value.toLowerCase();
             document.querySelectorAll('#activityList .activity-card').forEach(card => {
@@ -529,6 +563,139 @@ HTML_TEMPLATE = """
 </html>
 """
 
+ANALYTICS_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stravia Analytics</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23fc4c02'/%3E%3Cpath d='M16 38 L32 18 L48 38' fill='none' stroke='%23ffffff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M22 50 L32 38 L42 50' fill='none' stroke='%23ffffff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .heatmap-dot { display: inline-block; border-radius: 9999px; background: #374151; }
+        .heatmap-dot.active { background: #fc4c02; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans p-6">
+    <div class="max-w-7xl mx-auto">
+        <!-- Header -->
+        <header class="mb-6 flex justify-between items-center border-b border-gray-800 pb-4">
+            <div class="flex items-center gap-6">
+                <h1 class="text-2xl font-bold tracking-tight text-orange-500">Stravia</h1>
+                <nav class="flex gap-2">
+                    <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Dashboard</a>
+                    <a href="/analytics" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Analytics</a>
+                    <a href="/routes" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Routes</a>
+                </nav>
+            </div>
+            <a href="/analytics" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-4 py-2 rounded-lg border border-gray-700 transition">Reset Filters</a>
+        </header>
+
+        <!-- Filters -->
+        <form method="GET" action="/analytics" class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Activity Type</label>
+                <select name="type" onchange="this.form.submit()" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                    <option value="">All Types</option>
+                    {% for t in filter_options.types %}
+                    <option value="{{ t }}" {% if selected_type == t %}selected{% endif %}>{{ t }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Date Range</label>
+                <select name="date_range" onchange="this.form.submit()" class="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-sm text-gray-200">
+                    <option value="this_month" {% if selected_date_range == 'this_month' %}selected{% endif %}>This Month</option>
+                    <option value="last_7" {% if selected_date_range == 'last_7' %}selected{% endif %}>Last 7 Days</option>
+                    <option value="last_30" {% if selected_date_range == 'last_30' %}selected{% endif %}>Last 30 Days</option>
+                    <option value="this_year" {% if selected_date_range == 'this_year' %}selected{% endif %}>This Year</option>
+                    <option value="all" {% if selected_date_range == 'all' %}selected{% endif %}>All Time</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2 pb-2">
+                <input type="checkbox" name="exclude_commutes" id="exclude_commutes" {% if exclude_commutes %}checked{% endif %} onchange="this.form.submit()"
+                       class="w-4 h-4 accent-orange-500 bg-gray-900 border-gray-700 rounded cursor-pointer">
+                <label for="exclude_commutes" class="text-xs font-medium text-gray-300 cursor-pointer">Exclude Commutes</label>
+            </div>
+        </form>
+
+        <!-- Distance Chart -->
+        <div class="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow mb-6">
+            <h2 class="text-xl font-semibold mb-4 text-gray-200">Distance Chart ({{ chart_mode | capitalize }})</h2>
+            <div class="relative h-72">
+                <canvas id="stravaChart"></canvas>
+            </div>
+        </div>
+
+        <!-- This Year Progress -->
+        <div class="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow mb-6">
+            <div class="flex justify-between items-baseline mb-3">
+                <h2 class="text-xl font-semibold text-gray-200">This Year Progress</h2>
+                <span class="text-sm text-gray-400">{{ "%.1f"|format(year_distance) }} km of {{ year_target }} km ({{ year_pct }}%)</span>
+            </div>
+            <div class="w-full bg-gray-700 rounded-full h-4 overflow-hidden">
+                <div class="bg-orange-500 h-4 rounded-full" style="width: {{ year_pct }}%"></div>
+            </div>
+        </div>
+
+        <!-- Weekly Calendar -->
+        <div class="bg-gray-800 p-6 rounded-xl border border-gray-700 shadow mb-6">
+            <h2 class="text-xl font-semibold mb-4 text-gray-200">Weekly Activity Calendar</h2>
+            <div class="max-h-96 overflow-y-auto">
+                <table class="mx-auto">
+                    <thead>
+                        <tr>
+                            <th class="text-xs font-medium text-gray-500 pb-2 pr-3 text-right">{{ '' }}</th>
+                            {% for d in ['M', 'T', 'W', 'T', 'F', 'S', 'S'] %}
+                            <th class="text-xs font-medium text-gray-500 pb-2 w-14 text-center">{{ d }}</th>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for week in heatmap_weeks %}
+                        <tr>
+                            <td class="py-1.5 pr-3 text-right text-xs text-gray-500 whitespace-nowrap">{{ week[0].week_label if week else '' }}</td>
+                            {% for day in week %}
+                            <td class="py-1.5 text-center" title="{{ day.title }}">
+                                <span class="heatmap-dot {% if day.km > 0 %}active{% endif %}" style="width: {{ day.size }}px; height: {{ day.size }}px;{% if day.color %} background-color: {{ day.color }};{% endif %}"></span>
+                            </td>
+                            {% endfor %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const chartData = {{ chart_data | tojson }};
+        const ctx = document.getElementById('stravaChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: chartData.labels,
+                datasets: chartData.datasets
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: chartData.datasets.length > 1, labels: { color: '#9ca3af' } }
+                },
+                scales: {
+                    x: { stacked: true, grid: { color: '#374151' }, ticks: { color: '#9ca3af' } },
+                    y: { stacked: true, grid: { color: '#374151' }, ticks: { color: '#9ca3af' } }
+                }
+            }
+        });
+    </script>
+</body>
+</html>
+"""
+
 ROUTES_TEMPLATE = """
 <!DOCTYPE html>
 <html lang="en">
@@ -549,6 +716,7 @@ ROUTES_TEMPLATE = """
                 <h1 class="text-2xl font-bold tracking-tight text-orange-500">Stravia</h1>
                 <nav class="flex gap-2">
                     <a href="/" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Dashboard</a>
+                    <a href="/analytics" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-1.5 rounded-lg border border-gray-700 transition">Analytics</a>
                     <a href="/routes" class="text-sm font-medium bg-orange-600 text-white px-3 py-1.5 rounded-lg border border-orange-500 transition">Routes</a>
                 </nav>
             </div>
@@ -767,23 +935,37 @@ ROUTES_TEMPLATE = """
             if (elevMarker) { elevMarker.remove(); elevMarker = null; }
         }
 
-        async function loadElevationProfile(points, elevGain, token, surfaces) {
+        async function loadElevationProfile(points, elevGain, token, surfaces, storedElevations) {
             elevSeries = null;
             hideElevDot();
             const panel = document.getElementById('elevPanel');
             const chartBox = document.getElementById('elevChart');
             panel.classList.remove('hidden');
+            // Precomputed path: stored samples land at exactly the positions
+            // this client sampling produces, so render instantly when the
+            // counts line up; otherwise fall back to the runtime API.
+            const step = Math.max(1, Math.floor(points.length / 150));
+            const sampled = points.filter((_, i) => i % step === 0);
+            if (Array.isArray(storedElevations) && storedElevations.length === sampled.length) {
+                renderElevationChart(sampled, storedElevations, elevGain, { fullPoints: points, step, surfaces });
+                return;
+            }
             chartBox.innerHTML = '<p class="text-xs text-gray-500 text-center pt-10">Loading elevation profile…</p>';
             try {
-                const step = Math.max(1, Math.floor(points.length / 150));
-                const sampled = points.filter((_, i) => i % step === 0);
                 const elevations = [];
                 for (let i = 0; i < sampled.length; i += 100) {
                     const chunk = sampled.slice(i, i + 100);
                     const lats = chunk.map(p => p[0].toFixed(5)).join(',');
                     const lngs = chunk.map(p => p[1].toFixed(5)).join(',');
-                    const resp = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`);
-                    if (!resp.ok) throw new Error(`elevation API ${resp.status}`);
+                    // no-store: never let the browser cache a transient 429
+                    // (it would otherwise keep "failing" after the limit resets).
+                    const resp = await fetch(
+                        `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`,
+                        { cache: 'no-store' });
+                    if (!resp.ok) {
+                        const retryAfter = resp.headers.get('Retry-After');
+                        throw new Error(`elevation API ${resp.status}${retryAfter ? ` \u2014 retry in ${retryAfter}s` : ''}`);
+                    }
                     const data = await resp.json();
                     elevations.push(...data.elevation);
                 }
@@ -792,7 +974,10 @@ ROUTES_TEMPLATE = """
                 renderElevationChart(sampled, elevations, elevGain, { fullPoints: points, step, surfaces });
             } catch (e) {
                 if (token !== elevToken) return;
-                chartBox.innerHTML = '<p class="text-xs text-gray-500 text-center pt-10">Elevation profile unavailable right now.</p>';
+                // Surface the underlying cause so failures are diagnosable
+                // (API error vs network block vs a rendering bug).
+                console.error('Elevation profile failed:', e);
+                chartBox.innerHTML = `<p class="text-xs text-gray-500 text-center pt-10">Elevation profile unavailable right now. <span class="text-gray-600">(${esc(String(e && e.message || e))})</span></p>`;
             }
         }
 
@@ -888,19 +1073,59 @@ ROUTES_TEMPLATE = """
             const totalDist = dists[dists.length - 1] || 1;
             const minE = Math.min(...elevations), maxE = Math.max(...elevations);
             const span = Math.max(1, maxE - minE);
-            const pts = elevations.map((e, i) =>
-                `${(dists[i] / totalDist * W).toFixed(1)},${(H - PADY - (e - minE) / span * (H - 2 * PADY)).toFixed(1)}`);
+            const yOf = e => (H - PADY - (e - minE) / span * (H - 2 * PADY)).toFixed(1);
+            const pts = elevations.map((e, i) => `${(dists[i] / totalDist * W).toFixed(1)},${yOf(e)}`);
+
+            // Dotted horizontal gridlines at round elevations (100/200/500 m
+            // spacing chosen from the profile's elevation range).
+            const gridStep = span <= 150 ? 50 : span <= 400 ? 100 : span <= 1000 ? 200 : 500;
+            const grid = [];
+            for (let e = Math.ceil(minE / gridStep) * gridStep; e <= maxE; e += gridStep) {
+                const y = yOf(e);
+                grid.push(`<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#6b7280" stroke-width="0.5" stroke-dasharray="1 4" pointer-events="none"></line>`);
+                grid.push(`<text x="3" y="${y - 2}" font-size="6" fill="#9ca3af" pointer-events="none">${e} m</text>`);
+            }
+
             const hasSurfaces = !!(meta && meta.surfaces && meta.surfaces.length);
+            // Colour the profile stroke per Komoot surface segment: sample i
+            // maps to full coordinate index i*step, so surface ranges project
+            // onto samples directly. Paved = solid orange, unpaved = dashed
+            // bronze, unclassified = thin dashed grey.
+            let profileStrokes = `<polyline points="${pts.join(' ')}" fill="none" stroke="#fc4c02" stroke-width="1.5"></polyline>`;
+            if (hasSurfaces) {
+                const segs = meta.surfaces;
+                let si = 0;
+                const runs = [];
+                for (let i = 0; i < pts.length; i++) {
+                    const fullIdx = i * (meta.step || 1);
+                    while (si < segs.length && fullIdx >= segs[si][1]) si++;
+                    const value = (si < segs.length && fullIdx >= segs[si][0]) ? segs[si][2] : null;
+                    if (runs.length && runs[runs.length - 1].value === value) {
+                        runs[runs.length - 1].idx.push(i);
+                    } else {
+                        runs.push({ value, idx: [i] });
+                    }
+                }
+                profileStrokes = runs.filter(r => r.idx.length > 1).map(r => {
+                    const p = r.idx.map(i => pts[i]).join(' ');
+                    return PAVED_SURFACE_VALUES.has(r.value)
+                        ? `<polyline points="${p}" fill="none" stroke="#fc4c02" stroke-width="1.5"></polyline>`
+                        : UNPAVED_SURFACE_VALUES.has(r.value)
+                            ? `<polyline points="${p}" fill="none" stroke="#b45309" stroke-width="2" stroke-dasharray="4 3"></polyline>`
+                            : `<polyline points="${p}" fill="none" stroke="#9ca3af" stroke-width="1" stroke-dasharray="1 3"></polyline>`;
+                }).join('');
+            }
             const legend = hasSurfaces ? `
                 <div class="flex gap-3 text-[10px] text-gray-400 px-0.5 pb-0.5">
                     <span class="flex items-center gap-1"><span class="inline-block w-4 h-0.5" style="background:#fc4c02"></span>paved</span>
-                    <span class="flex items-center gap-1"><span class="inline-block w-4 border-t-2 border-dashed" style="border-color:#fbbf24"></span>unpaved</span>
+                    <span class="flex items-center gap-1"><span class="inline-block w-4 border-t-2 border-dashed" style="border-color:#b45309"></span>unpaved</span>
                 </div>` : '';
             document.getElementById('elevChart').innerHTML = `
                 ${legend}
                 <svg id="elevSvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="w-full" style="height: calc(100% - ${hasSurfaces ? 32 : 16}px)">
+                    ${grid.join('')}
                     <polygon points="0,${H} ${pts.join(' ')} ${W},${H}" fill="rgba(252,76,2,0.25)"></polygon>
-                    <polyline points="${pts.join(' ')}" fill="none" stroke="#fc4c02" stroke-width="1.5"></polyline>
+                    ${profileStrokes}
                     <line id="elevCursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" visibility="hidden" pointer-events="none"></line>
                 </svg>
                 <div class="flex justify-between text-[10px] text-gray-500 font-mono px-0.5">
@@ -921,7 +1146,7 @@ ROUTES_TEMPLATE = """
             svg.addEventListener('mouseleave', leaveCursor);
         }
 
-        function openMapModal(name, polylineStr, elevGain, surfaces) {
+        function openMapModal(name, polylineStr, elevGain, surfaces, storedElevations) {
             document.getElementById('modalRouteName').innerText = name;
             document.getElementById('mapModal').classList.remove('hidden');
 
@@ -951,7 +1176,7 @@ ROUTES_TEMPLATE = """
                         const style = PAVED_SURFACE_VALUES.has(value)
                             ? { color: '#fc4c02', weight: 4, opacity: 0.9 }
                             : UNPAVED_SURFACE_VALUES.has(value)
-                                ? { color: '#fbbf24', weight: 4, opacity: 0.9, dashArray: '2 7' }
+                                ? { color: '#b45309', weight: 4, opacity: 0.95, dashArray: '2 7' }
                                 : { color: '#9ca3af', weight: 3, opacity: 0.8, dashArray: '2 7' };
                         L.polyline(segPts, style).addTo(modalRouteLayer);
                         segPts.forEach(p => allPts.push(p));
@@ -969,7 +1194,7 @@ ROUTES_TEMPLATE = """
             }
             const token = ++elevToken;
             if (points.length >= 2) {
-                loadElevationProfile(points, elevGain, token, surfaces || null);
+                loadElevationProfile(points, elevGain, token, surfaces || null, storedElevations || null);
             } else {
                 document.getElementById('elevPanel').classList.add('hidden');
             }
@@ -996,8 +1221,12 @@ ROUTES_TEMPLATE = """
             if (polyEl?.dataset?.surfaces) {
                 try { surfaces = JSON.parse(polyEl.dataset.surfaces); } catch (err) { surfaces = null; }
             }
+            let storedElevations = null;
+            if (polyEl?.dataset?.elevations) {
+                try { storedElevations = JSON.parse(polyEl.dataset.elevations); } catch (err) { storedElevations = null; }
+            }
             if (polyline) {
-                openMapModal(name, polyline, elevation, surfaces);
+                openMapModal(name, polyline, elevation, surfaces, storedElevations);
             }
         });
 
@@ -1056,7 +1285,9 @@ ROUTES_TEMPLATE = """
             if (state.dist > 0) {
                 list.sort((a, b) => Math.abs((a.distance_km ?? 0) - state.dist) - Math.abs((b.distance_km ?? 0) - state.dist));
             } else if (state.hasGeo) {
-                list.sort((a, b) => (a.distance_from_search_km ?? Infinity) - (b.distance_from_search_km ?? Infinity));
+                list.sort((a, b) =>
+                    ((a.distance_from_search_km ?? Infinity) - (b.distance_from_search_km ?? Infinity)) ||
+                    ((a.distance_km ?? Infinity) - (b.distance_km ?? Infinity)));
             } else {
                 list.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
             }
@@ -1091,7 +1322,8 @@ ROUTES_TEMPLATE = """
                     <div class="relative route-map shrink-0 w-full sm:w-52 h-40 bg-gray-900 rounded-lg border border-gray-700 overflow-hidden ${route.polyline ? 'cursor-pointer hover:border-orange-500 transition expand-map-el' : ''}"
                          ${route.polyline ? `data-polyline="${esc(route.polyline)}"` : ''}
                          ${route.elevation_gain !== null && route.elevation_gain !== undefined ? `data-elevation="${route.elevation_gain}"` : ''}
-                         ${route.surfaces_compact ? `data-surfaces="${esc(route.surfaces_compact)}"` : ''}>
+                         ${route.surfaces_compact ? `data-surfaces="${esc(route.surfaces_compact)}"` : ''}
+                         ${route.elevations ? `data-elevations="${esc(route.elevations)}"` : ''}>
                         ${route.polyline ? `
                         <div class="absolute bottom-2 right-2 z-[400] bg-gray-900/80 text-orange-400 text-[10px] px-1.5 py-0.5 rounded border border-gray-600 shadow">
                             Click to expand
@@ -1347,13 +1579,6 @@ def index():
     bikes = [r.bike for r in client.query(bikes_query)]
     types = [r.type for r in client.query(types_query)]
 
-    if selected_date_range in ["this_month", "last_30"]:
-        chart_mode = "weekly"
-        date_trunc_unit = "WEEK"
-    else:
-        chart_mode = "monthly"
-        date_trunc_unit = "MONTH"
-
     where_clauses = ["1=1"]
     query_params = []
 
@@ -1367,11 +1592,15 @@ def index():
         where_clauses.append("distance_km >= @min_dist")
         query_params.append(bigquery.ScalarQueryParameter("min_dist", "FLOAT", float(selected_min_dist)))
     if exclude_commutes:
-        where_clauses.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
+        where_clauses.append(f"({COMMUTE_NAME_SQL} AND {COMMUTE_HEURISTIC_SQL})")
 
     now = datetime.utcnow()
     if selected_date_range == "this_month":
         start_date_val = datetime(now.year, now.month, 1).strftime("%Y-%m-%d")
+        where_clauses.append("start_date >= @start_date")
+        query_params.append(bigquery.ScalarQueryParameter("start_date", "STRING", start_date_val))
+    elif selected_date_range == "last_7":
+        start_date_val = (now - timedelta(days=7)).strftime("%Y-%m-%d")
         where_clauses.append("start_date >= @start_date")
         query_params.append(bigquery.ScalarQueryParameter("start_date", "STRING", start_date_val))
     elif selected_date_range == "last_30":
@@ -1433,17 +1662,54 @@ def index():
         row_dict["photos"] = photos
         rows.append(row_dict)
 
-    chart_where = ["1=1"]
-    chart_params = []
-    if selected_type:
-        chart_where.append("type = @type")
-        chart_params.append(bigquery.ScalarQueryParameter("type", "STRING", selected_type))
-    if selected_date_range in ["this_month", "last_30", "this_year"]:
-        chart_where.append("start_date >= @chart_start_date")
-        chart_params.append(bigquery.ScalarQueryParameter("chart_start_date", "STRING", start_date_val))
-    if exclude_commutes:
-        chart_where.append("LOWER(name) NOT LIKE '%commute%' AND LOWER(COALESCE(description, '')) NOT LIKE '%commute%' AND LOWER(name) NOT LIKE '%to work%'")
+    return render_template_string(
+        HTML_TEMPLATE,
+        rows=rows,
+        total_distance=total_distance,
+        total_activities=total_activities,
+        filter_options={"bikes": bikes, "types": types},
+        selected_bike=selected_bike,
+        selected_type=selected_type,
+        selected_date_range=selected_date_range,
+        selected_min_dist=selected_min_dist,
+        exclude_commutes=exclude_commutes,
+        page=page,
+        total_pages=total_pages
+    )
 
+@app.route("/analytics")
+def analytics():
+    selected_type = request.args.get("type", "")
+    selected_date_range = request.args.get("date_range", "this_year")
+    exclude_commutes = request.args.get("exclude_commutes") == "on"
+
+    now = datetime.utcnow()
+    chart_mode = "weekly" if selected_date_range in ["this_month", "last_7", "last_30"] else "monthly"
+    date_trunc_unit = {"weekly": "WEEK", "monthly": "MONTH"}[chart_mode]
+
+    range_start = None
+    if selected_date_range == "this_month":
+        range_start = datetime(now.year, now.month, 1)
+    elif selected_date_range == "last_7":
+        range_start = now - timedelta(days=7)
+    elif selected_date_range == "last_30":
+        range_start = now - timedelta(days=30)
+    elif selected_date_range == "this_year":
+        range_start = datetime(now.year, 1, 1)
+
+    filter_where = ["1=1"]
+    filter_params = []
+    if selected_type:
+        filter_where.append("type = @type")
+        filter_params.append(bigquery.ScalarQueryParameter("type", "STRING", selected_type))
+    if exclude_commutes:
+        filter_where.append(f"({COMMUTE_NAME_SQL} AND {COMMUTE_HEURISTIC_SQL})")
+
+    chart_where = list(filter_where)
+    chart_params = list(filter_params)
+    if range_start:
+        chart_where.append("start_date >= @start_date")
+        chart_params.append(bigquery.ScalarQueryParameter("start_date", "STRING", range_start.strftime("%Y-%m-%d")))
     chart_where_sql = " AND ".join(chart_where)
     chart_query = f"""
         SELECT
@@ -1455,10 +1721,9 @@ def index():
         GROUP BY period, activity_type
         ORDER BY period ASC
     """
-
     chart_rows = list(client.query(chart_query, job_config=bigquery.QueryJobConfig(query_parameters=chart_params)))
-    periods_set = sorted(list({r.period for r in chart_rows}))
-    activity_types = sorted(list({r.activity_type for r in chart_rows}))
+    periods_set = sorted({r.period for r in chart_rows})
+    activity_types = sorted({r.activity_type for r in chart_rows})
 
     palette = ['#fc4c02', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899']
     datasets = []
@@ -1479,21 +1744,58 @@ def index():
         "datasets": datasets
     }
 
+    heatmap_start = range_start or (now - timedelta(weeks=12))
+    heatmap_where = list(filter_where)
+    heatmap_params = list(filter_params)
+    heatmap_where.append("start_date >= @heatmap_start")
+    heatmap_params.append(bigquery.ScalarQueryParameter("heatmap_start", "STRING", heatmap_start.strftime("%Y-%m-%d")))
+    heatmap_query = f"""
+        SELECT
+            DATE(CAST(start_date AS TIMESTAMP)) AS day,
+            COALESCE(type, 'Unknown') AS type,
+            SUM(distance_km) AS total_dist
+        FROM `{ACTIVITIES_TABLE}`
+        WHERE {" AND ".join(heatmap_where)}
+        GROUP BY day, type
+        ORDER BY day ASC
+    """
+    type_color = {t: palette[i % len(palette)] for i, t in enumerate(activity_types)}
+    daily = {}
+    for r in client.query(heatmap_query, job_config=bigquery.QueryJobConfig(query_parameters=heatmap_params)):
+        d = daily.setdefault(str(r.day), {"km": 0, "rides": [], "color": ""})
+        d["km"] += r.total_dist
+        d["rides"].append((r.type, r.total_dist))
+    for d in daily.values():
+        d["rides"].sort(key=lambda x: -x[1])
+        d["color"] = type_color.get(d["rides"][0][0], palette[0])
+        d["km"] = round(d["km"], 1)
+    heatmap_weeks = build_heatmap_weeks(daily, heatmap_start.date(), now.date(), palette)
+
+    year_distance = 0
+    year_query = f"""
+        SELECT SUM(distance_km) AS total_dist
+        FROM `{ACTIVITIES_TABLE}`
+        WHERE start_date >= @year_start
+    """
+    year_params = [bigquery.ScalarQueryParameter("year_start", "STRING", datetime(now.year, 1, 1).strftime("%Y-%m-%d"))]
+    year_result = list(client.query(year_query, job_config=bigquery.QueryJobConfig(query_parameters=year_params)))[0]
+    year_distance = year_result.total_dist or 0
+    year_pct = min(100, round(year_distance / ANALYTICS_TARGET_KM * 100, 1))
+
+    types = [r.type for r in client.query(f"SELECT DISTINCT type FROM `{ACTIVITIES_TABLE}` WHERE type IS NOT NULL ORDER BY type")]
+
     return render_template_string(
-        HTML_TEMPLATE,
-        rows=rows,
-        total_distance=total_distance,
-        total_activities=total_activities,
-        filter_options={"bikes": bikes, "types": types},
-        selected_bike=selected_bike,
+        ANALYTICS_TEMPLATE,
+        filter_options={"types": types},
         selected_type=selected_type,
         selected_date_range=selected_date_range,
-        selected_min_dist=selected_min_dist,
         exclude_commutes=exclude_commutes,
-        page=page,
-        total_pages=total_pages,
         chart_mode=chart_mode,
-        chart_data=chart_data
+        chart_data=chart_data,
+        heatmap_weeks=heatmap_weeks,
+        year_distance=year_distance,
+        year_pct=year_pct,
+        year_target=ANALYTICS_TARGET_KM
     )
 
 @app.route("/routes")
@@ -1553,14 +1855,14 @@ def routes():
 
     where_sql = " AND ".join(where_clauses)
     distance_select = f", ST_DISTANCE(route_geog, {distance_geo}) AS distance_m" if geo else ""
-    order_sql = "distance_m ASC, updated_at DESC" if geo else "updated_at DESC"
+    order_sql = "distance_m ASC, distance_km ASC" if geo else "updated_at DESC"
 
     data_query = f"""
         SELECT
             route_key, id, name, description, type, distance_km, elevation_gain,
             polyline, city, state, country, private, created_at, updated_at,
             source, type_label, external_url, surface_class, unpaved_pct,
-            surfaces_json{distance_select}
+            surfaces_json, elevations_json{distance_select}
         FROM `{ROUTES_TABLE}`
         WHERE {where_sql}
         ORDER BY {order_sql}
@@ -1588,6 +1890,9 @@ def routes():
         )
         row_dict["surface_label"] = SURFACE_CLASS_LABELS.get(row.surface_class)
         row_dict["surfaces_compact"] = compact_surfaces(row.surfaces_json)
+        # Precomputed elevation sample; stays a raw JSON string so the card
+        # can hand it to the profile chart without a round trip.
+        row_dict["elevations"] = row.elevations_json or None
         row_dict["is_gravel"] = (
             (row.unpaved_pct is not None and row.unpaved_pct >= 30)
             or row.surface_class in ("mixed", "mostly_unpaved")

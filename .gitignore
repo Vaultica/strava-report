@@ -15,6 +15,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!mobile/weather_watch/lib/
 lib64/
 parts/
 sdist/

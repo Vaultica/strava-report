@@ -1,0 +1,4 @@
+steps:
+- name: 'gcr.io/cloud-builders/docker'
+  args: ['build', '-t', 'europe-west2-docker.pkg.dev/secret-compass-181513/strava-repo/strava-pipeline:latest', '.']
+images: ['europe-west2-docker.pkg.dev/secret-compass-181513/strava-repo/strava-pipeline:latest']

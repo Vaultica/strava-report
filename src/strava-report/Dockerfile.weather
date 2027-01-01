@@ -1,0 +1,24 @@
+FROM python:3.10-slim
+
+ENV PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+# Install git for dbt dependencies
+RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
+
+# Install python dependencies (includes dbt-bigquery)
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy pipeline code, dbt config, models, and weather entrypoint
+COPY data_pipeline/ ./data_pipeline/
+COPY dbt_project.yml profiles.yml ./
+COPY models/ ./models/
+COPY macros/ ./macros/
+COPY data/ ./data/
+COPY entrypoint.weather.sh ./entrypoint.sh
+
+RUN chmod +x entrypoint.sh
+
+ENTRYPOINT ["/app/entrypoint.sh"]

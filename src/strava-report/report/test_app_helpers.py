@@ -5,6 +5,7 @@ app.py instantiates a BigQuery client at import time, so the client is mocked
 before the module is imported; ADC credentials are not required.
 """
 
+import datetime
 import json
 import sys
 import unittest
@@ -78,6 +79,37 @@ class TestCompactSurfaces(unittest.TestCase):
         json.loads(routes_app.compact_surfaces(raw)),
         [[0, 10, 'gravel'], [5, 15, 'dirt']],
     )
+
+
+class TestBuildHeatmapWeeks(unittest.TestCase):
+
+  def test_pads_to_full_monday_first_weeks(self):
+    # 2026-12-14 is a Monday; 2026-12-16 a Wednesday. The first and last
+    # weeks must still hold 7 days aligned Mon-Sun.
+    weeks = routes_app.build_heatmap_weeks(
+        {'2026-12-15': 42.0},
+        datetime.date(2026, 12, 14),
+        datetime.date(2026, 12, 16),
+    )
+    self.assertEqual(len(weeks), 1)
+    self.assertEqual([d['date'] for d in weeks[0]][0], '2026-12-14')
+    self.assertEqual([d['date'] for d in weeks[0]][-1], '2026-12-20')
+    self.assertEqual(weeks[0][1]['km'], 42.0)
+    self.assertEqual(weeks[0][1]['size'], 14.4)
+    self.assertEqual(weeks[0][0]['km'], 0)
+    self.assertEqual(weeks[0][0]['size'], 4)
+
+  def test_spans_multiple_weeks_and_scales_km(self):
+    weeks = routes_app.build_heatmap_weeks(
+        {'2026-12-08': 100.0, '2026-12-15': 30.0},
+        datetime.date(2026, 12, 8),
+        datetime.date(2026, 12, 15),
+    )
+    self.assertEqual(len(weeks), 2)
+    # 100 km caps the dot at 18 px (6 + 60 * 0.2).
+    self.assertEqual(weeks[0][1]['size'], 18.0)
+    self.assertEqual(weeks[1][1]['size'], 12.0)
+    self.assertIn('100.0 km', weeks[0][1]['title'])
 
 
 if __name__ == '__main__':
