@@ -9,7 +9,9 @@ SegmentScore _seg(
   int minutes, {
   double? temp,
   double? wind,
+  double? gust,
   int? rain,
+  double? rainMm,
 }) {
   final arrival = DateTime.utc(2026, 12, 31, 9).add(Duration(minutes: minutes));
   return SegmentScore(
@@ -19,7 +21,9 @@ SegmentScore _seg(
     score: 5,
     tempC: temp,
     windKmh: wind,
+    gustKmh: gust,
     precipProb: rain,
+    precipMm: rainMm,
   );
 }
 
@@ -67,6 +71,23 @@ void main() {
     expect(rain[1].x, 1);
   });
 
+  test('secondary spots select gusts and rain volume (#122)', () {
+    final segments = [
+      _seg(0, 0, wind: 12, gust: 20, rain: 20, rainMm: 0.5),
+      _seg(1, 60, wind: 18, gust: 30, rain: 80, rainMm: 2.5),
+      _seg(2, 120, wind: 10, rain: 10), // no gust/mm — omitted from secondary
+    ];
+
+    final gusts = buildSegmentChartSpots(segments, SegmentChartMetric.wind, secondary: true);
+    final mm = buildSegmentChartSpots(segments, SegmentChartMetric.rain, secondary: true);
+    final tempSecondary = buildSegmentChartSpots(segments, SegmentChartMetric.temperature, secondary: true);
+
+    expect(gusts.map((spot) => spot.y), [20, 30]);
+    expect(mm.map((spot) => spot.y), [0.5, 2.5]);
+    expect(mm[1].x, 1);
+    expect(tempSecondary, isEmpty);
+  });
+
   testWidgets('metric chips switch the displayed chart', (tester) async {
     await _pumpChart(tester, [
       _seg(0, 0, temp: 10, wind: 12, rain: 20),
@@ -108,5 +129,76 @@ void main() {
     await _pumpChart(tester, []);
     expect(find.text('No segment conditions available'), findsOneWidget);
     expect(find.byType(FilterChip), findsNothing);
+  });
+
+  testWidgets('wind chip draws gusts as a second dashed line (#122)', (tester) async {
+    await _pumpChart(tester, [
+      _seg(0, 0, wind: 12, gust: 20),
+      _seg(1, 60, wind: 18, gust: 30),
+    ]);
+
+    await tester.tap(find.text('Wind'));
+    await tester.pump();
+
+    expect(find.textContaining('Wind (km/h) · Gusts (km/h)'), findsOneWidget);
+    final chart = tester.widget<LineChart>(find.byType(LineChart));
+    expect(chart.data.lineBarsData, hasLength(2));
+    expect(chart.data.lineBarsData[1].dashArray, isNotNull);
+    // Y range covers both series
+    expect(chart.data.maxY, greaterThanOrEqualTo(30));
+  });
+
+  testWidgets('rain chip overlays a dual-axis chart for volume (#122)', (tester) async {
+    await _pumpChart(tester, [
+      _seg(0, 0, rain: 20, rainMm: 0.5),
+      _seg(1, 60, rain: 80, rainMm: 2.5),
+    ]);
+
+    await tester.tap(find.text('Rain'));
+    await tester.pump();
+
+    expect(find.textContaining('Rain probability (%) · Rain volume (mm)'), findsOneWidget);
+    // Two overlaid LineCharts: probability (left axis) + volume (right axis)
+    expect(find.byType(LineChart), findsNWidgets(2));
+    final charts = tester.widgetList<LineChart>(find.byType(LineChart)).toList();
+    expect(charts[0].data.lineBarsData, hasLength(1));
+    expect(charts[1].data.lineBarsData, hasLength(1));
+    // Each chart keeps its own Y scale
+    expect(charts[0].data.maxY, greaterThanOrEqualTo(80));
+    expect(charts[1].data.maxY, lessThan(80));
+    // Secondary reserves the same bottom title space (blank widgets) so the
+    // two overlaid plot areas align vertically
+    expect(charts[1].data.titlesData.bottomTitles.sideTitles.showTitles, isTrue);
+  });
+
+  testWidgets('rain without volume data keeps the single-axis chart', (tester) async {
+    await _pumpChart(tester, [
+      _seg(0, 0, rain: 20),
+      _seg(1, 60, rain: 80),
+    ]);
+
+    await tester.tap(find.text('Rain'));
+    await tester.pump();
+
+    expect(find.textContaining('Rain probability (%) |'), findsOneWidget);
+    expect(find.byType(LineChart), findsOneWidget);
+    expect(find.text('Rain volume (mm)'), findsNothing);
+  });
+
+  testWidgets('legend maps line styles to metrics when secondary data exists', (tester) async {
+    await _pumpChart(tester, [
+      _seg(0, 0, wind: 12, gust: 20, rain: 20, rainMm: 0.5),
+      _seg(1, 60, wind: 18, gust: 30, rain: 80, rainMm: 2.5),
+    ]);
+
+    await tester.tap(find.text('Wind'));
+    await tester.pump();
+    expect(find.text('Wind (km/h)'), findsOneWidget);
+    expect(find.text('Gusts (km/h)'), findsOneWidget);
+
+    await tester.tap(find.text('Rain'));
+    await tester.pump();
+    expect(find.text('Rain probability (%)'), findsOneWidget);
+    expect(find.text('Rain volume (mm)'), findsOneWidget);
   });
 }

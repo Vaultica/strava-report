@@ -396,45 +396,49 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ScoreBadge(score: _rideScore!.overallScore, size: 72),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'RideCast score',
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      Row(
+                        children: [
+                          ScoreBadge(score: _rideScore!.overallScore, size: 72),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'RideCast score',
+                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${_rideScore!.totalDurationHours.toStringAsFixed(1)}h ride · '
+                                  '${_rideScore!.predictedSpeedKmh.toStringAsFixed(0)} km/h'
+                                  '${_darknessSummary()}',
+                                  style: TextStyle(color: Colors.grey[600]),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${_rideScore!.totalDurationHours.toStringAsFixed(1)}h ride · '
-                              '${_rideScore!.predictedSpeedKmh.toStringAsFixed(0)} km/h'
-                              '${_darknessSummary()}',
-                              style: TextStyle(color: Colors.grey[600]),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
+                      // Conditions summary lives inside the card (#122 review)
+                      if (_conditionsSummary != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _conditionsSummary!,
+                          style: TextStyle(
+                            color: Colors.grey[700],
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ),
-              if (_conditionsSummary != null) ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
-                    _conditionsSummary!,
-                    style: TextStyle(
-                      color: Colors.grey[700],
-                      fontStyle: FontStyle.italic,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-              ],
+              if (_conditionsSummary != null) const SizedBox(height: 16),
               // Segment breakdown
               const Text(
                 'Segment conditions',
@@ -743,7 +747,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                     // Wind direction arrow (issue #70) — color conveys head/tail/crosswind
                     if (seg.travelBearing != null && seg.windDirection != null)
                       _windArrow(seg),
-                    Icon(Icons.air, size: 16, color: seg.windKmh! > 25 ? Colors.orange : Colors.grey[600]),
+                    Icon(Icons.air, size: 16, color: _windColor(seg.windKmh, seg.gustKmh)),
                     const SizedBox(width: 2),
                     Text('${seg.windKmh!.round()} km/h', style: const TextStyle(fontSize: 12)),
                     const SizedBox(width: 8),
