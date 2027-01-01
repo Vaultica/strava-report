@@ -134,6 +134,10 @@ class _SegmentConditionsChartState extends State<SegmentConditionsChart> {
               '${secondarySpots.isNotEmpty ? ' · ${_metric.secondaryLabel} (${_metric.secondaryUnit})' : ''} | $timeRange',
               style: TextStyle(fontSize: 12, color: Colors.grey[700]),
             ),
+            if (secondarySpots.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              _legend(),
+            ],
             const SizedBox(height: 8),
             if (spots.isEmpty && secondarySpots.isEmpty)
               SizedBox(
@@ -153,6 +157,36 @@ class _SegmentConditionsChartState extends State<SegmentConditionsChart> {
           ],
         ),
       ),
+    );
+  }
+
+  /// Line-style legend (#122): maps solid/dashed swatches to the primary and
+  /// secondary series. Only shown when a secondary series has data.
+  Widget _legend() {
+    final color = Theme.of(context).colorScheme.primary;
+    const labelStyle = TextStyle(fontSize: 11);
+    return Wrap(
+      spacing: 16,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _LineSwatch(color: color),
+            const SizedBox(width: 6),
+            Text('${_metric.label} (${_metric.unit})', style: labelStyle),
+          ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _LineSwatch(color: color.withValues(alpha: 0.55), dashed: true),
+            const SizedBox(width: 6),
+            Text('${_metric.secondaryLabel} (${_metric.secondaryUnit})', style: labelStyle),
+          ],
+        ),
+      ],
     );
   }
 
@@ -289,6 +323,51 @@ class _SegmentConditionsChartState extends State<SegmentConditionsChart> {
       ),
     );
   }
+}
+
+/// Small line sample for the chart legend (#122): solid or dashed.
+class _LineSwatch extends StatelessWidget {
+  final Color color;
+  final bool dashed;
+
+  const _LineSwatch({required this.color, this.dashed = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: const Size(20, 2),
+      painter: _LineSwatchPainter(color, dashed),
+    );
+  }
+}
+
+class _LineSwatchPainter extends CustomPainter {
+  final Color color;
+  final bool dashed;
+
+  _LineSwatchPainter(this.color, this.dashed);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2;
+    const y = 1.0;
+    if (!dashed) {
+      canvas.drawLine(const Offset(0, y), Offset(size.width, y), paint);
+      return;
+    }
+    const dash = 4.0, gap = 3.0;
+    var x = 0.0;
+    while (x < size.width) {
+      final end = (x + dash).clamp(0.0, size.width);
+      canvas.drawLine(Offset(x, y), Offset(end, y), paint);
+      x += dash + gap;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 String _formatTime(DateTime time) {

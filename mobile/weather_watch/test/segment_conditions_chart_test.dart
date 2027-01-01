@@ -182,5 +182,23 @@ void main() {
 
     expect(find.textContaining('Rain probability (%) |'), findsOneWidget);
     expect(find.byType(LineChart), findsOneWidget);
+    expect(find.text('Rain volume (mm)'), findsNothing);
+  });
+
+  testWidgets('legend maps line styles to metrics when secondary data exists', (tester) async {
+    await _pumpChart(tester, [
+      _seg(0, 0, wind: 12, gust: 20, rain: 20, rainMm: 0.5),
+      _seg(1, 60, wind: 18, gust: 30, rain: 80, rainMm: 2.5),
+    ]);
+
+    await tester.tap(find.text('Wind'));
+    await tester.pump();
+    expect(find.text('Wind (km/h)'), findsOneWidget);
+    expect(find.text('Gusts (km/h)'), findsOneWidget);
+
+    await tester.tap(find.text('Rain'));
+    await tester.pump();
+    expect(find.text('Rain probability (%)'), findsOneWidget);
+    expect(find.text('Rain volume (mm)'), findsOneWidget);
   });
 }
