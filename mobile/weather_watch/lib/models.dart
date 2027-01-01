@@ -356,6 +356,71 @@ class RideScore {
       );
 }
 
+class ScoreTrendPoint {
+  final DateTime ingestedAt;
+  final double overallScore;
+  final int segmentCount;
+
+  ScoreTrendPoint({
+    required this.ingestedAt,
+    required this.overallScore,
+    required this.segmentCount,
+  });
+
+  factory ScoreTrendPoint.fromJson(Map<String, dynamic> json) => ScoreTrendPoint(
+        ingestedAt: DateTime.parse(json['ingested_at'] as String),
+        overallScore: (json['overall_score'] as num).toDouble(),
+        segmentCount: json['segment_count'] as int,
+      );
+}
+
+class ScoreTrendExclusion {
+  final DateTime ingestedAt;
+  final String reason;
+
+  ScoreTrendExclusion({required this.ingestedAt, required this.reason});
+
+  factory ScoreTrendExclusion.fromJson(Map<String, dynamic> json) =>
+      ScoreTrendExclusion(
+        ingestedAt: DateTime.parse(json['ingested_at'] as String),
+        reason: json['reason'] as String,
+      );
+}
+
+class ScoreTrend {
+  final String routeId;
+  final DateTime startTime;
+  final DateTime asOf;
+  final double speedMultiplier;
+  final String coverageStatus;
+  final List<ScoreTrendPoint> points;
+  final List<ScoreTrendExclusion> exclusions;
+
+  ScoreTrend({
+    required this.routeId,
+    required this.startTime,
+    required this.asOf,
+    required this.speedMultiplier,
+    required this.coverageStatus,
+    required this.points,
+    required this.exclusions,
+  });
+
+  factory ScoreTrend.fromJson(Map<String, dynamic> json) => ScoreTrend(
+        routeId: json['route_id'] as String,
+        startTime: DateTime.parse(json['start_time'] as String),
+        asOf: DateTime.parse(json['as_of'] as String),
+        speedMultiplier: (json['speed_multiplier'] as num).toDouble(),
+        coverageStatus: json['coverage_status'] as String,
+        points: (json['points'] as List<dynamic>)
+            .map((e) => ScoreTrendPoint.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        exclusions: (json['exclusions'] as List<dynamic>)
+            .map((e) => ScoreTrendExclusion.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
 class RoutePoint {
   final double lat;
   final double lon;

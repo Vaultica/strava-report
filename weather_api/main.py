@@ -1,13 +1,13 @@
 """Weather Window Watch — read API."""
 
 from datetime import datetime
-from fastapi import FastAPI, Depends, Query
+from fastapi import FastAPI, Depends, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from auth import verify_api_key
-from db import get_windows, get_route_windows, get_routes, get_alerts, get_ride_score, get_route_detail
+from db import get_windows, get_route_windows, get_routes, get_alerts, get_ride_score, get_route_detail, get_score_trend
 from summary import get_conditions_summary
-from models import WeatherWindow, RouteSummary, Alert, RideScore, RouteDetail, ConditionsSummary
+from models import WeatherWindow, RouteSummary, Alert, RideScore, RouteDetail, ConditionsSummary, ScoreTrend
 
 app = FastAPI(title='Weather Window Watch API', version='1.0.0')
 
@@ -79,6 +79,25 @@ def ride_score(
         start_time=start_time,
         speed_multiplier=speed_multiplier,
     )
+
+
+@app.get('/routes/{route_id}/score-trend', response_model=ScoreTrend)
+def score_trend(
+    route_id: str,
+    start_time: datetime = Query(...),
+    speed_multiplier: float = Query(1.0, ge=0.5, le=2.0),
+    days: int = Query(7, ge=1, le=7),
+    _: str = Depends(verify_api_key),
+):
+    result = get_score_trend(
+        route_id=route_id,
+        start_time=start_time,
+        speed_multiplier=speed_multiplier,
+        days=days,
+    )
+    if 'error' in result:
+        raise HTTPException(status_code=404, detail=result['error'])
+    return result
 
 
 @app.get('/routes/{route_id}/conditions_summary', response_model=ConditionsSummary)

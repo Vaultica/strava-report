@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added — Bookmarked score-trend QA prototype (Issue #83)
+
+**Date:** 2026-12-30
+
+- On-demand seven-day RideCast score history above the route map for device-local bookmarked routes
+- Raw-vintage coverage exclusions, a 15-minute per-process API cache, and stale-request protection in Flutter
+- QA prototype only: the shared-key API has no user identity and cannot verify bookmarks, so starred-only gating is controlled by the Flutter UI; no scheduler or production deployment is included
+
 ### Added — Route conditions chart (Issue #74)
 
 **Date:** 2026-12-30
