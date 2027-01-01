@@ -1,11 +1,15 @@
 """Weather Window Watch — read API."""
 
 from datetime import datetime
-from fastapi import FastAPI, Depends, Query
+from fastapi import FastAPI, Depends, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from auth import verify_api_key
-from db import get_windows, get_route_windows, get_routes, get_alerts, get_ride_score, get_route_detail
+from db import (
+    get_windows, get_route_windows, get_routes, get_alerts, get_ride_score,
+    get_route_detail, get_route_row,
+)
+from gpx import build_gpx
 from summary import get_conditions_summary
 from models import WeatherWindow, RouteSummary, Alert, RideScore, RouteDetail, ConditionsSummary
 
@@ -65,6 +69,18 @@ def route_detail(
     _: str = Depends(verify_api_key),
 ):
     return get_route_detail(route_id=route_id)
+
+
+@app.get('/routes/{route_id}/gpx', response_class=Response)
+def route_gpx(route_id: str, _: str = Depends(verify_api_key)):
+    row = get_route_row(route_id)
+    if row is None:
+        raise HTTPException(404, 'Route not found')
+    try:
+        data = build_gpx(row)
+    except ValueError as exc:
+        raise HTTPException(422, 'Route geometry unavailable') from exc
+    return Response(data, media_type='application/gpx+xml', headers={'Cache-Control': 'no-store'})
 
 
 @app.get('/routes/{route_id}/ride_score', response_model=RideScore)

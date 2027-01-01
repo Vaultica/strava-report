@@ -5,6 +5,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
+import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -44,6 +46,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
 
   RouteDetail? _routeDetail;
   bool _loadingDetail = false;
+  bool _exportingGpx = false;
 
   Bookmark? _bookmark; // #93 — pinned ride for the hero card
 
@@ -199,6 +202,36 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     }
   }
 
+  Future<void> _exportGpx(String routeId, String title) async {
+    if (_exportingGpx) return;
+    setState(() => _exportingGpx = true);
+    try {
+      final data = await _api!.getRouteGpx(routeId);
+      if (!mounted) return;
+      final name = title.replaceAll(RegExp(r'[^\p{L}\p{N} _-]+', unicode: true), '_').trim();
+      final path = await FlutterFileDialog.saveFile(
+        params: SaveFileDialogParams(
+          data: data,
+          fileName: 'RideCast-${String.fromCharCodes(name.runes.take(55))}.gpx',
+          mimeTypesFilter: const ['application/gpx+xml'],
+        ),
+      );
+      if (mounted && path != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('GPX saved')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not export GPX. Please try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exportingGpx = false);
+    }
+  }
+
   Future<void> _fetchRouteDetail() async {
     if (_api == null || widget.route == null) return;
     setState(() => _loadingDetail = true);
@@ -286,10 +319,21 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final route = widget.route;
     final window = widget.window;
     final title = window?.routeName ?? route?.routeName ?? 'Route';
+    final routeId = route?.routeId ?? window?.routeId;
     return Scaffold(
       appBar: AppBar(
         title: Text(title),
         actions: [
+          if (_api != null && routeId != null && !kIsWeb &&
+              (defaultTargetPlatform == TargetPlatform.android ||
+               defaultTargetPlatform == TargetPlatform.iOS))
+            IconButton(
+              tooltip: 'Export GPX',
+              icon: _exportingGpx
+                  ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.file_download_outlined),
+              onPressed: _exportingGpx ? null : () => _exportGpx(routeId, title),
+            ),
           if (widget.route != null)
             IconButton(
               icon: Icon(_bookmark != null ? Icons.star : Icons.star_border),
