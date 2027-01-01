@@ -48,6 +48,7 @@ Orientation for agents new to this repo. Details live in `CONTRIBUTING.md` (veri
 - `mobile/weather_watch/` — Flutter app "RideCast" (bundle `com.vaultica.weatherWatch`)
 - `scripts/` — ops scripts (`deploy.sh`, `qa_seed.sh`, `monitor.sql`)
 - `docs/` — devops runbook + feature specs; `CHANGELOG.md` — release history
+- Work items live in GitHub Issues (`gh issue list`); technical specs in `docs/spec-*.md`. No roadmap file exists.
 
 ### Standard commands
 
@@ -71,7 +72,7 @@ cd src/strava-report && ../../.venv/bin/dbt test --target qa
 
 ### Gated actions
 
-`git push`, merges, deploys, and production data mutations require explicit user confirmation. See `AGENT_WORKFLOW_GUARDRAILS.md` for the full list.
+`main` is protected: never push to it directly — work on a branch, open a PR, and wait for review. `git push`, merges, deploys, and production data mutations require explicit user confirmation. See `AGENT_WORKFLOW_GUARDRAILS.md` for the full list.
 
 ### Gotchas (learned the hard way)
 
