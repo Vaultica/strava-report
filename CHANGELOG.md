@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed — GPX export deployment (Issue #128)
+
+- Restore the PR #126 API deployment with the dedicated prod/QA runtime service-account grants and update the deploy runbook.
+
 ### Added — Route GPX export (Issue #108)
 
 - Use **Export GPX** on the RideCast route screen to save the stored track and available elevations on iOS or Android.
