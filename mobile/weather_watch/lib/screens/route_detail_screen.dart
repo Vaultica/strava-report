@@ -17,6 +17,25 @@ import '../widgets/score_badge.dart';
 import '../widgets/source_icon.dart';
 import '../widgets/segment_conditions_chart.dart';
 
+/// Rain label for a segment row (#122): "80% · 2.5mm", "80%", "2.5mm" or "".
+String formatRainLabel(SegmentScore seg) {
+  final parts = <String>[];
+  if (seg.precipProb != null && seg.precipProb! > 0) parts.add('${seg.precipProb}%');
+  final mm = seg.precipMm;
+  if (mm != null && mm > 0) parts.add(mm < 0.1 ? '<0.1mm' : '${mm.toStringAsFixed(1)}mm');
+  return parts.join(' · ');
+}
+
+/// Wind label for a segment row (#122): "25 km/h gusting 40" or "25 km/h".
+/// Gusts only shown when stronger than the average wind (guard vs bad data).
+String formatWindLabel(SegmentScore seg) {
+  final wind = seg.windKmh;
+  if (wind == null) return '';
+  final base = '${wind.round()} km/h';
+  final gust = seg.gustKmh;
+  return gust != null && gust > wind ? '$base gusting ${gust.round()}' : base;
+}
+
 class RouteDetailScreen extends StatefulWidget {
   final WeatherWindow? window;
   final RouteSummary? route;
@@ -696,6 +715,8 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final localArrival = seg.arrivalTime.toLocal();
     final hour = localArrival.hour.toString().padLeft(2, '0');
     final min = localArrival.minute.toString().padLeft(2, '0');
+    final rainLabel = formatRainLabel(seg);
+    final windLabel = formatWindLabel(seg);
     return Card(
       margin: const EdgeInsets.only(bottom: 4),
       child: Padding(
@@ -733,19 +754,19 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                     Text('${seg.tempC!.toStringAsFixed(0)}°', style: const TextStyle(fontSize: 12)),
                     const SizedBox(width: 8),
                   ],
-                  if (seg.precipProb != null && seg.precipProb! > 0) ...[
+                  if (rainLabel.isNotEmpty) ...[
                     Icon(Icons.water_drop, size: 16, color: _rainColorFromProb(seg.precipProb)),
                     const SizedBox(width: 2),
-                    Text('${seg.precipProb}%', style: const TextStyle(fontSize: 12)),
+                    Text(rainLabel, style: const TextStyle(fontSize: 12)),
                     const SizedBox(width: 8),
                   ],
                   if (seg.windKmh != null && seg.windKmh! > 0) ...[
                     // Wind direction arrow (issue #70) — color conveys head/tail/crosswind
                     if (seg.travelBearing != null && seg.windDirection != null)
                       _windArrow(seg),
-                    Icon(Icons.air, size: 16, color: seg.windKmh! > 25 ? Colors.orange : Colors.grey[600]),
+                    Icon(Icons.air, size: 16, color: _windColor(seg.windKmh, seg.gustKmh)),
                     const SizedBox(width: 2),
-                    Text('${seg.windKmh!.round()} km/h', style: const TextStyle(fontSize: 12)),
+                    Text(windLabel, style: const TextStyle(fontSize: 12)),
                     const SizedBox(width: 8),
                   ],
                 ],
