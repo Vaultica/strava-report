@@ -26,16 +26,6 @@ String formatRainLabel(SegmentScore seg) {
   return parts.join(' · ');
 }
 
-/// Wind label for a segment row (#122): "25 km/h gusting 40" or "25 km/h".
-/// Gusts only shown when stronger than the average wind (guard vs bad data).
-String formatWindLabel(SegmentScore seg) {
-  final wind = seg.windKmh;
-  if (wind == null) return '';
-  final base = '${wind.round()} km/h';
-  final gust = seg.gustKmh;
-  return gust != null && gust > wind ? '$base gusting ${gust.round()}' : base;
-}
-
 class RouteDetailScreen extends StatefulWidget {
   final WeatherWindow? window;
   final RouteSummary? route;
@@ -716,7 +706,6 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final hour = localArrival.hour.toString().padLeft(2, '0');
     final min = localArrival.minute.toString().padLeft(2, '0');
     final rainLabel = formatRainLabel(seg);
-    final windLabel = formatWindLabel(seg);
     return Card(
       margin: const EdgeInsets.only(bottom: 4),
       child: Padding(
@@ -766,7 +755,7 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                       _windArrow(seg),
                     Icon(Icons.air, size: 16, color: _windColor(seg.windKmh, seg.gustKmh)),
                     const SizedBox(width: 2),
-                    Text(windLabel, style: const TextStyle(fontSize: 12)),
+                    Text('${seg.windKmh!.round()} km/h', style: const TextStyle(fontSize: 12)),
                     const SizedBox(width: 8),
                   ],
                 ],
