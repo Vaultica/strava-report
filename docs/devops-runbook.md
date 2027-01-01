@@ -96,7 +96,19 @@ gcloud iam service-accounts add-iam-policy-binding \
   --member="serviceAccount:github-actions@secret-compass-181513.iam.gserviceaccount.com" \
   --role="roles/iam.serviceAccountUser"
 
-# For dashboard app and weather-api (use default compute SA)
+# For weather-api prod (dedicated runtime SA)
+gcloud iam service-accounts add-iam-policy-binding \
+  weather-api-runtime@secret-compass-181513.iam.gserviceaccount.com \
+  --member="serviceAccount:github-actions@secret-compass-181513.iam.gserviceaccount.com" \
+  --role="roles/iam.serviceAccountUser"
+
+# For weather-api QA (dedicated runtime SA)
+gcloud iam service-accounts add-iam-policy-binding \
+  weather-api-qa-runtime@secret-compass-181513.iam.gserviceaccount.com \
+  --member="serviceAccount:github-actions@secret-compass-181513.iam.gserviceaccount.com" \
+  --role="roles/iam.serviceAccountUser"
+
+# For dashboard app (default compute SA)
 gcloud iam service-accounts add-iam-policy-binding \
   759946514926-compute@developer.gserviceaccount.com \
   --member="serviceAccount:github-actions@secret-compass-181513.iam.gserviceaccount.com" \
@@ -214,6 +226,7 @@ gcloud run deploy weather-api \
   --source . \
   --project=secret-compass-181513 \
   --region=europe-west2 \
+  --service-account=weather-api-runtime@secret-compass-181513.iam.gserviceaccount.com \
   --allow-unauthenticated \
   --set-env-vars="ROUTES_DATASET=strava" \
   --set-secrets="WEATHER_API_KEY=weather-api-key:latest,MISTRAL_API_KEY=mistral-api-key:latest"
@@ -223,6 +236,23 @@ gcloud run services update weather-api \
   --set-env-vars="ROUTES_DATASET=strava" \
   --project=secret-compass-181513 \
   --region=europe-west2
+```
+
+### Weather API (QA)
+
+Runs as `weather-api-qa-runtime@` (BigQuery READER on `strava_qa` only, jobUser,
+secretAccessor on its two secrets) — never the default compute SA.
+
+```bash
+cd weather_api
+gcloud run deploy weather-api-qa \
+  --source . \
+  --project=secret-compass-181513 \
+  --region=europe-west2 \
+  --service-account=weather-api-qa-runtime@secret-compass-181513.iam.gserviceaccount.com \
+  --allow-unauthenticated \
+  --set-env-vars="ROUTES_DATASET=strava_qa" \
+  --set-secrets="WEATHER_API_KEY=weather-api-key:latest,MISTRAL_API_KEY=mistral-api-key:latest"
 ```
 
 ### Dashboard App
