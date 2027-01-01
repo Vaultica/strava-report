@@ -17,15 +17,6 @@ import '../widgets/score_badge.dart';
 import '../widgets/source_icon.dart';
 import '../widgets/segment_conditions_chart.dart';
 
-/// Rain label for a segment row (#122): "80% · 2.5mm", "80%", "2.5mm" or "".
-String formatRainLabel(SegmentScore seg) {
-  final parts = <String>[];
-  if (seg.precipProb != null && seg.precipProb! > 0) parts.add('${seg.precipProb}%');
-  final mm = seg.precipMm;
-  if (mm != null && mm > 0) parts.add(mm < 0.1 ? '<0.1mm' : '${mm.toStringAsFixed(1)}mm');
-  return parts.join(' · ');
-}
-
 class RouteDetailScreen extends StatefulWidget {
   final WeatherWindow? window;
   final RouteSummary? route;
@@ -405,45 +396,49 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ScoreBadge(score: _rideScore!.overallScore, size: 72),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'RideCast score',
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      Row(
+                        children: [
+                          ScoreBadge(score: _rideScore!.overallScore, size: 72),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'RideCast score',
+                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${_rideScore!.totalDurationHours.toStringAsFixed(1)}h ride · '
+                                  '${_rideScore!.predictedSpeedKmh.toStringAsFixed(0)} km/h'
+                                  '${_darknessSummary()}',
+                                  style: TextStyle(color: Colors.grey[600]),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${_rideScore!.totalDurationHours.toStringAsFixed(1)}h ride · '
-                              '${_rideScore!.predictedSpeedKmh.toStringAsFixed(0)} km/h'
-                              '${_darknessSummary()}',
-                              style: TextStyle(color: Colors.grey[600]),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
+                      // Conditions summary lives inside the card (#122 review)
+                      if (_conditionsSummary != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _conditionsSummary!,
+                          style: TextStyle(
+                            color: Colors.grey[700],
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ),
-              if (_conditionsSummary != null) ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
-                    _conditionsSummary!,
-                    style: TextStyle(
-                      color: Colors.grey[700],
-                      fontStyle: FontStyle.italic,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-              ],
+              if (_conditionsSummary != null) const SizedBox(height: 16),
               // Segment breakdown
               const Text(
                 'Segment conditions',
@@ -705,7 +700,6 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
     final localArrival = seg.arrivalTime.toLocal();
     final hour = localArrival.hour.toString().padLeft(2, '0');
     final min = localArrival.minute.toString().padLeft(2, '0');
-    final rainLabel = formatRainLabel(seg);
     return Card(
       margin: const EdgeInsets.only(bottom: 4),
       child: Padding(
@@ -743,10 +737,10 @@ class _RouteDetailScreenState extends State<RouteDetailScreen> {
                     Text('${seg.tempC!.toStringAsFixed(0)}°', style: const TextStyle(fontSize: 12)),
                     const SizedBox(width: 8),
                   ],
-                  if (rainLabel.isNotEmpty) ...[
+                  if (seg.precipProb != null && seg.precipProb! > 0) ...[
                     Icon(Icons.water_drop, size: 16, color: _rainColorFromProb(seg.precipProb)),
                     const SizedBox(width: 2),
-                    Text(rainLabel, style: const TextStyle(fontSize: 12)),
+                    Text('${seg.precipProb}%', style: const TextStyle(fontSize: 12)),
                     const SizedBox(width: 8),
                   ],
                   if (seg.windKmh != null && seg.windKmh! > 0) ...[
