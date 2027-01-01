@@ -98,6 +98,8 @@ class TestBuildMessages(unittest.TestCase):
     self.assertIn('Never invent', system)
     self.assertIn('Never add attributes not present in the data', system)
     self.assertIn('When cols or lakes are provided, name them', system)
+    self.assertIn('Name at most 3 places in total', system)
+    self.assertIn('Do not repeat raw numbers', system)
     self.assertIn('Voiron, Paladru', user)
     self.assertIn('Col des milles martyrs', user)
     self.assertIn('Lake Paladru', user)
@@ -129,9 +131,16 @@ class TestBuildMessages(unittest.TestCase):
     features['town'] = [{'name': f'Town{i}'} for i in range(12)]
     messages = g.build_messages(ROUTE, 'hilly', True, features)
     user = messages[1]['content']
-    self.assertIn('Town7', user)
-    self.assertNotIn('Town8', user)
-    self.assertIn('(+4 more)', user)
+    self.assertIn('Town3', user)
+    self.assertNotIn('Town4', user)
+    self.assertIn('(+8 more)', user)
+
+  def test_viewpoints_and_parks_not_in_prompt(self):
+    features = {c: [] for c in g.DESCRIPTION_CATEGORIES}
+    features['town'] = [{'name': 'Voiron'}]
+    messages = g.build_messages(ROUTE, 'hilly', True, features)
+    self.assertNotIn('viewpoint', messages[1]['content'].lower())
+    self.assertNotIn('park', messages[1]['content'].lower())
 
 
 class TestFallbackDescription(unittest.TestCase):
@@ -170,18 +179,17 @@ class TestCorridorSql(unittest.TestCase):
       self.assertIn(f"'{category}'", sql)
 
 
-class TestCleanFeatures(unittest.TestCase):
+class TestWithinBuffer(unittest.TestCase):
 
-  def test_drops_floor_viewpoints_only(self):
+  def test_filters_by_distance(self):
     pois = [
-        {'category': 'viewpoint', 'name': 'Sky Garden (on 35 floor)'},
-        {'category': 'viewpoint', 'name': 'Ranmore Vista'},
-        {'category': 'viewpoint', 'name': None},
-        {'category': 'town', 'name': 'Floor Farm'},  # not a viewpoint: kept
+        {'name': 'OnRoute', 'dist_m': 40.0},
+        {'name': 'Edge', 'dist_m': 150.0},
+        {'name': 'Nearby', 'dist_m': 900.0},
+        {'name': 'NoDist', 'dist_m': None},
     ]
-    cleaned = g.clean_features(pois)
-    self.assertEqual([p['name'] for p in cleaned],
-                     ['Ranmore Vista', None, 'Floor Farm'])
+    kept = g.within_buffer(pois, g.COL_BUFFER_M)
+    self.assertEqual([p['name'] for p in kept], ['OnRoute', 'Edge'])
 
 
 class TestLoggedRouteKeys(unittest.TestCase):

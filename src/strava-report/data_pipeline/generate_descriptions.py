@@ -35,13 +35,16 @@ ROUTES_TABLE = f'{PROJECT_ID}.{ROUTES_DATASET}.routes_features'
 OSM_POINTS_TABLE = f'{PROJECT_ID}.strava_osm.osm_points'
 EXTRACT_LOCATION = 'US'  # osm_points lives in the US multi-region
 CORRIDOR_BUFFER_M = 1000
+COL_BUFFER_M = 150  # cols must be on the road, not merely nearby (#77 review)
 LOOP_THRESHOLD_M = 200
 MAX_WKT_POINTS = 1000
 MODEL = os.environ.get('MISTRAL_MODEL', 'mistral-medium-latest')
 TEMPERATURE = float(os.environ.get('MISTRAL_TEMPERATURE', '0.4'))
 MISTRAL_URL = 'https://api.mistral.ai/v1/chat/completions'
-DESCRIPTION_CATEGORIES = ('town', 'col', 'viewpoint', 'lake', 'park')
-MAX_NAMES_PER_CATEGORY = 8
+# Viewpoints/parks dropped from prompts: OSM carries no notability signal,
+# they produced bird hides and balancing ponds (#77 batch review).
+DESCRIPTION_CATEGORIES = ('town', 'col', 'lake')
+MAX_NAMES_PER_CATEGORY = {'town': 4, 'col': 6, 'lake': 3}
 LOG_PATH = (Path(__file__).resolve().parents[3] / 'logs'
             / 'generated_descriptions.jsonl')
 
@@ -62,11 +65,18 @@ STYLE_EXAMPLES = [
 # shortcut: full osm_points scan per route (no cell prefilter) — ~0.1 GB per
 # route, pennies at batch scale; add a cell IN (...) prefilter if this grows.
 CORRIDOR_SQL = """
-SELECT category, name, ST_Y(geog) AS lat, ST_X(geog) AS lng
+SELECT category, name, ST_Y(geog) AS lat, ST_X(geog) AS lng,
+       ST_DISTANCE(geog, ST_GEOGFROMTEXT(@route_wkt)) AS dist_m
 FROM `{osm_table}`
 WHERE ST_DWITHIN(geog, ST_GEOGFROMTEXT(@route_wkt), @buffer_m)
   AND category IN ({categories})
 """
+
+
+def within_buffer(pois, max_m):
+  """Keep POIs within max_m of the route line (cols must be on-route)."""
+  return [p for p in pois
+          if p.get('dist_m') is not None and p['dist_m'] <= max_m]
 
 
 def hilly_class(elevation_gain, distance_km):
@@ -148,7 +158,10 @@ def build_messages(route, hilly, loop, features):
       '- Only name places that appear in the route data provided. Never '
       'invent towns, cols, lakes or landmarks.\n'
       '- When cols or lakes are provided, name them: they are the route '
-      'highlights. Use viewpoints only if notable.\n'
+      'highlights.\n'
+      '- Name at most 3 places in total.\n'
+      '- Do not repeat raw numbers from the data (distance, elevation '
+      'gain) — interpret them instead.\n'
       '- Never add attributes not present in the data (coastal, historic, '
       'medieval, quiet, scenic) unless evident from the provided names.\n'
       '- Evocative but factual: terrain, ride character, named features.\n'
@@ -170,12 +183,11 @@ def build_messages(route, hilly, loop, features):
   lines.append(f"Surface: {surface}")
   for category, label in (('town', 'Towns and villages along the route, '
                                     'in order'),
-                          ('col', 'Named cols (mountain passes)'),
-                          ('viewpoint', 'Named viewpoints'),
-                          ('lake', 'Named lakes'),
-                          ('park', 'Named parks')):
+                          ('col', 'Named cols the route actually climbs'),
+                          ('lake', 'Named lakes')):
     names = [f['name'] for f in features.get(category, []) if f.get('name')]
-    shown = names[:MAX_NAMES_PER_CATEGORY]
+    cap = MAX_NAMES_PER_CATEGORY[category]
+    shown = names[:cap]
     suffix = (f' (+{len(names) - len(shown)} more)'
               if len(names) > len(shown) else '')
     lines.append(f"{label}: {', '.join(shown)}{suffix}"
@@ -198,13 +210,6 @@ def fallback_description(route, hilly, loop):
   if route.get('surface_class'):
     text += f", mostly {route['surface_class'].replace('_', ' ')}"
   return text + '.'
-
-
-def clean_features(pois):
-  """Drop noise POIs before prompting (building-floor viewpoint nodes)."""
-  return [p for p in pois
-          if not (p['category'] == 'viewpoint'
-                  and 'floor' in (p.get('name') or '').lower())]
 
 
 def logged_route_keys(path=LOG_PATH):
@@ -261,12 +266,19 @@ def main():
   parser.add_argument('--regenerate', action='store_true',
                       help='Re-run only routes in the provenance log (never '
                            'overwrites source descriptions)')
+  parser.add_argument('--keys-file', default=None,
+                      help='File of route keys to process; intersected with '
+                           'the provenance log, so source descriptions are '
+                           'never touched')
   args = parser.parse_args()
 
   client = bigquery.Client(project=PROJECT_ID)
   params = [bigquery.ScalarQueryParameter('limit', 'INT64', args.limit)]
-  if args.regenerate:
+  if args.regenerate or args.keys_file:
     keys = logged_route_keys()
+    if args.keys_file:
+      with open(args.keys_file) as handle:
+        keys &= {line.strip() for line in handle if line.strip()}
     if not keys:
       raise SystemExit('No logged generations found — nothing to regenerate')
     where = 'route_key IN UNNEST(@logged_keys) AND coords_json IS NOT NULL'
@@ -301,10 +313,12 @@ def main():
     coords = json.loads(route['coords_json'])
     hilly = hilly_class(route['elevation_gain'], route['distance_km'])
     loop = is_loop(coords)
-    pois = clean_features(fetch_corridor_features(client, route_wkt(coords)))
+    pois = fetch_corridor_features(client, route_wkt(coords))
     features = {}
     for category in DESCRIPTION_CATEGORIES:
       category_pois = [p for p in pois if p['category'] == category]
+      if category == 'col':
+        category_pois = within_buffer(category_pois, COL_BUFFER_M)
       features[category] = (order_by_progress(coords, category_pois)
                             if category == 'town' else category_pois)
 
@@ -331,9 +345,9 @@ def main():
 
     if args.dry_run:
       continue
-    # Regenerate only ever selects logged route keys, so dropping the
-    # empty-description guard here cannot touch source descriptions.
-    guard = '' if args.regenerate else \
+    # Regenerate/keys-file only ever select logged route keys, so dropping
+    # the empty-description guard here cannot touch source descriptions.
+    guard = '' if (args.regenerate or args.keys_file) else \
         "AND (description IS NULL OR description = '')"
     client.query(
         f"UPDATE `{ROUTES_TABLE}` SET description = @description "
