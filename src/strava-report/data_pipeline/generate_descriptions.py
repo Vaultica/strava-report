@@ -161,6 +161,17 @@ def pick_evenly(items, cap):
   return [items[round(i * (len(items) - 1) / (cap - 1))] for i in range(cap)]
 
 
+def nearest_town(poi, towns, max_m=5000):
+  """Name of the closest named town within max_m — lets prompts say
+  'stop at X in Y' instead of naming a bare café."""
+  best, best_d = None, max_m
+  for town in towns:
+    d = haversine_m((poi['lat'], poi['lng']), (town['lat'], town['lng']))
+    if d < best_d:
+      best, best_d = town['name'], d
+  return best
+
+
 def build_messages(route, hilly, loop, features):
   """Few-shot system prompt (owner's examples) + structured route metadata."""
   examples = '\n'.join(f'- {e}' for e in STYLE_EXAMPLES)
@@ -172,7 +183,9 @@ def build_messages(route, hilly, loop, features):
       '- Only name places that appear in the route data provided. Never '
       'invent towns, cols, lakes, stops or landmarks.\n'
       '- Name every col provided — cols are the route highlights. Name '
-      'lakes and stops (cafés, water points) when provided.\n'
+      'lakes and stops (cafés, water points) when provided; a stop\'s '
+      'town is shown in parentheses — mention it (e.g. "stop at Le '
+      'Tertre in Le Barcarès").\n'
       '- Mention at most 3 towns.\n'
       '- Structure: ride character and terrain first, then the cols '
       'climbed, then stops and places along the way.\n'
@@ -192,9 +205,12 @@ def build_messages(route, hilly, loop, features):
         f"({hilly or 'unknown'} terrain)")
   else:
     lines.append(f"Terrain: {hilly or 'unknown'}")
-  lines.append(
-      f"Shape: {'loop' if loop else 'point-to-point'}, starting in "
-      f"{route.get('city') or 'unknown'}, {route.get('country') or ''}")
+  shape_line = f"Shape: {'loop' if loop else 'point-to-point'}"
+  if route.get('city'):
+    shape_line += f", starting in {route['city']}"
+    if route.get('country'):
+      shape_line += f", {route['country']}"
+  lines.append(shape_line)
   surface = (route.get('surface_class') or 'unknown').replace('_', ' ')
   lines.append(f"Surface: {surface}")
   for category, label in (('town', 'Towns and villages along the route, '
@@ -204,7 +220,11 @@ def build_messages(route, hilly, loop, features):
                           ('food', 'Cafés and food stops near the route, '
                                    'in order'),
                           ('water', 'Water refill points near the route')):
-    names = [f['name'] for f in features.get(category, []) if f.get('name')]
+    names = [
+        f['name'] + (f" ({f['town']})"
+                     if category in ('food', 'water') and f.get('town')
+                     else '')
+        for f in features.get(category, []) if f.get('name')]
     cap = MAX_NAMES_PER_CATEGORY[category]
     shown = pick_evenly(names, cap)
     suffix = (f' (+{len(names) - len(shown)} more)'
@@ -343,6 +363,14 @@ def main():
       features[category] = (order_by_progress(coords, category_pois)
                             if category in ('town', 'food')
                             else category_pois)
+
+    # Annotate stops with their nearest town so prompts can say
+    # "stop at X in Y" (owner request, #77 review).
+    towns = [f for f in features.get('town', []) if f.get('name')]
+    for category in ('food', 'water'):
+      for poi in features.get(category, []):
+        if poi.get('name'):
+          poi['town'] = nearest_town(poi, towns)
 
     named = [f for cat in features.values() for f in cat if f.get('name')]
     if not named:

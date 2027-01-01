@@ -161,6 +161,41 @@ class TestBuildMessages(unittest.TestCase):
     self.assertIn('Cafe du Commerce', user)
     self.assertIn('Fontaine de la Place', user)
 
+  def test_stop_town_annotation_shown(self):
+    features = {c: [] for c in g.DESCRIPTION_CATEGORIES}
+    features['food'] = [{'name': 'Le Tertre', 'town': 'Le Barcarès'}]
+    messages = g.build_messages(ROUTE, 'hilly', True, features)
+    self.assertIn('Le Tertre (Le Barcarès)', messages[1]['content'])
+
+  def test_null_city_omits_starting_clause(self):
+    route = dict(ROUTE, city=None, country=None)
+    features = {c: [] for c in g.DESCRIPTION_CATEGORIES}
+    user = g.build_messages(route, 'hilly', True, features)[1]['content']
+    self.assertNotIn('starting in', user)
+    self.assertNotIn('unknown', user)
+
+  def test_city_present_shows_starting_clause(self):
+    features = {c: [] for c in g.DESCRIPTION_CATEGORIES}
+    user = g.build_messages(ROUTE, 'hilly', True, features)[1]['content']
+    self.assertIn('starting in Voiron, France', user)
+
+
+class TestNearestTown(unittest.TestCase):
+
+  def test_picks_closest_within_max(self):
+    poi = {'name': 'Cafe', 'lat': 45.0, 'lng': 5.0}
+    towns = [
+        {'name': 'Far', 'lat': 45.5, 'lng': 5.0},      # ~55 km
+        {'name': 'Near', 'lat': 45.01, 'lng': 5.0},    # ~1.1 km
+    ]
+    self.assertEqual(g.nearest_town(poi, towns), 'Near')
+
+  def test_none_beyond_max_or_no_towns(self):
+    poi = {'name': 'Cafe', 'lat': 45.0, 'lng': 5.0}
+    far = [{'name': 'Far', 'lat': 46.0, 'lng': 5.0}]
+    self.assertIsNone(g.nearest_town(poi, far))
+    self.assertIsNone(g.nearest_town(poi, []))
+
   def test_viewpoints_and_parks_not_in_prompt(self):
     features = {c: [] for c in g.DESCRIPTION_CATEGORIES}
     features['town'] = [{'name': 'Voiron'}]
